@@ -1492,7 +1492,7 @@ function pintarVentas(){
         <button class="btn sec sm" onclick="verVenta(${v.id})">Ver</button><button class="btn sec sm" title="Reimprimir ticket" onclick="reimprimirTicket(${v.id})">🖨</button>
         ${!v.cancelada ? (esAdmin()
           ? (v.cancel_solicitada
-            ? `<button class="btn sm" onclick="cancelarVenta(${v.id})">✅ Aprobar</button><button class="btn sec sm" onclick="rechazarCanc(${v.id})">Rechazar</button>`
+            ? `<button class="btn sm" onclick="aprobarCanc(${v.id})">✅ Aprobar</button><button class="btn sec sm" onclick="rechazarCanc(${v.id})">Rechazar</button>`
             : `<button class="btn sec sm" title="Cancelar venta" onclick="cancelarVenta(${v.id})">✖</button>`)
           : (v.cancel_solicitada
             ? '<span class="small muted">esperando admin ⏳</span>'
@@ -1743,6 +1743,17 @@ async function cancelarVenta(id){
   else if(data==='solicitada') toast('Ya pasaron más de 15 minutos: se mandó la solicitud a un administrador ⏳');
   else toast('Esa venta ya estaba cancelada');
   logEv('venta', (data==='cancelada'?'Canceló la venta #':data==='solicitada'?'Pidió cancelar la venta #':'Intentó cancelar la venta #')+id+' — '+motivo, {ref_tipo:'venta', ref_id:id, datos:{motivo:motivo, resultado:data}});
+  vVentas();
+}
+async function aprobarCanc(id){ // v270: aprobar usa el motivo que puso la tienda (no lo vuelve a pedir)
+  const r = await sb.from('ventas').select('folio,total,cancel_motivo').eq('id', id).single();
+  if(r.error){ toast(errMsg(r.error), true); return; }
+  const mot = (r.data.cancel_motivo || '').trim();
+  if(!confirm('¿Aprobar la cancelación de la venta #'+r.data.folio+' ('+fmt(r.data.total)+')?\n\nMotivo de la tienda: '+(mot || '(no pusieron motivo)')+'\n\nEl stock se regresa al inventario.')) return;
+  const {data, error} = await sb.rpc('cancelar_venta_seguro', {p_venta_id:id, p_motivo:'Aprobada por admin · motivo de la tienda: '+(mot || 'sin motivo')});
+  if(error){ toast(errMsg(error), true); return; }
+  toast(data==='cancelada' ? 'Venta cancelada, stock devuelto ✓' : (data==='solicitada' ? 'Quedó como solicitud' : 'Esa venta ya estaba cancelada'));
+  logEv('venta', 'Aprobó la cancelación de la venta #'+r.data.folio+' — '+mot, {ref_tipo:'venta', ref_id:id, datos:{motivo:mot, resultado:data}});
   vVentas();
 }
 async function rechazarCanc(id){
