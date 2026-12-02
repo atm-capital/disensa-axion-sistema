@@ -7560,6 +7560,13 @@ function movCaja(){
   setTimeout(()=>$('mc-monto').focus(), 100);
 }
 function mcAutVer(){ const b = $('mc-autbox'); if(b) b.style.display = $('mc-tipo').value!=='entrada' ? '' : 'none'; } // v200 · v265: también en retiros (la tienda registraba gastos como retiro)
+// v274: aseo y basura se registran directo en caja (sin solicitud); si se pasan de lo permitido se bloquea y se crea una solicitud
+// pendiente '⚠️ BLOQUEADO' para que los socios la vean en Finanzas › Compras pedidas (y el agente de los lunes la reporta)
+async function candadoAviso(que, monto, regla){
+  try{ await sb.from('gasto_solicitudes').insert({usuario_id: sesion.user.id, nombre: (typeof perfil!=='undefined' && perfil ? perfil.nombre : ''),
+    concepto: '⚠️ BLOQUEADO: '+que+' '+fmt(monto)+' ('+regla+')'+((($('mc-con')||{}).value) ? ' — '+$('mc-con').value : ''), motivo: 'candado caja', monto}); }catch(e){}
+  try{ logEv('candado', 'Bloqueado '+que+' '+fmt(monto)+' ('+regla+')'); }catch(e){}
+}
 async function guardarMovCaja(){
   const monto = +$('mc-monto').value||0;
   if(monto<=0){ toast('Escribe el monto', true); return; }
@@ -7576,12 +7583,12 @@ async function guardarMovCaja(){
       if(!/^(N[OÓ]MINA|BONO)/i.test(t0)) cEl0.value = ((/bono/i.test(t0)?'BONO ':'NÓMINA ')+t0).trim();
       if($('mc-paraque') && !$('mc-paraque').value) $('mc-paraque').value = '🏪 Para la tienda (operación/mantenimiento)';
     }
-    if(aut==='basura' && monto > 20){ toast('Basura: máximo $20. Si es más, pide autorización en “🛠️ Necesito algo”.', true); return; }
+    if(aut==='basura' && monto > 10){ await candadoAviso('basura', monto, 'máximo $10'); toast('Basura: máximo $10. Quedó bloqueado y ya les llegó el aviso a los socios para autorizarlo.', true); return; }
     if(aut==='aseo'){
-      if(monto > 400){ toast('Sueldo de aseo: máximo $400. Si es más, pide autorización.', true); return; }
+      if(monto > 400){ await candadoAviso('aseo', monto, 'máximo $400'); toast('Sueldo de aseo: máximo $400. Quedó bloqueado y ya les llegó el aviso a los socios para autorizarlo.', true); return; }
       const lun = ymdLocal(lunesDe(new Date(hoyMX()+'T12:00:00')));
       const ya = await sb.from('caja_movs').select('id,monto,fecha').in('tipo',['gasto','retiro']).ilike('concepto','%ASEO%').not('concepto','ilike','%artículos%').gte('fecha', lun);
-      if((ya.data||[]).length){ toast('El sueldo de aseo de esta semana ya se registró ('+fmt(ya.data[0].monto)+'). Otro pago necesita autorización de Andrés.', true); return; }
+      if((ya.data||[]).length){ await candadoAviso('aseo', monto, 'segundo pago de la semana; ya se registró '+fmt(ya.data[0].monto)); toast('El sueldo de aseo de esta semana ya se registró ('+fmt(ya.data[0].monto)+'). Quedó bloqueado y ya les llegó el aviso a los socios.', true); return; }
     }
     if(aut!=='nomina'){
     const pre = aut==='basura' ? 'BASURA' : 'SUELDO ASEO';
