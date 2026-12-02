@@ -465,6 +465,18 @@ async function vBonos(){
   }
   const per = pe.data, partes = pa.data || [], emps = em.data || [];
   window._bonoPer = per; window._bonoPartes = partes; window._bonoEmps = emps;
+  // v272: lo que pasó al fijo sale de la nómina: por quincena, $6,500 − lo depositado; se suman las dos quincenas del mes
+  window._bonoFijoTxt = '';
+  if(!per.cerrado){
+    const np = await sb.from('nomina_pagos').select('empleado_id,periodo,neto').in('periodo', [mes+'-1', mes+'-2']);
+    const qs = (np.data||[]).filter(x => emps.some(e => e.id === x.empleado_id));
+    const porEmp = emps.map(e => { const q = qs.filter(x => x.empleado_id === e.id); return q.length >= 2 ? Math.round(q.reduce((s,x) => s + (6500 - +x.neto), 0)*100)/100 : null; });
+    if(porEmp.length && porEmp.every(v => v !== null)){
+      const fijo = Math.max(...porEmp);
+      if(Math.abs(fijo - +per.monto_fijo) > 0.004){ const u = await sb.from('bono_periodos').update({monto_fijo: fijo, actualizado: new Date().toISOString(), por: 'sistema (nómina)'}).eq('periodo', periodo); if(!u.error) per.monto_fijo = fijo; }
+      window._bonoFijoTxt = 'sale de la nómina: 2 quincenas × ($6,500 − depositado)' + (new Set(porEmp).size > 1 ? ' · ojo: no es igual para todos ('+porEmp.map(fmt).join(' / ')+')' : '');
+    } else window._bonoFijoTxt = 'faltan quincenas de este mes en Nómina; se calcula solo cuando estén las dos';
+  }
   let res = (await sb.from('bono_resultados').select('*').in('parte_id', partes.length ? partes.map(p => p.id) : [0])).data || [];
   if(!per.cerrado && await bonoVentaAuto(periodo, partes, res))
     res = (await sb.from('bono_resultados').select('*').in('parte_id', partes.map(p => p.id))).data || [];
@@ -499,7 +511,7 @@ async function vBonos(){
   $('v-bonos').innerHTML = `
     <div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px">${selMes}
       <span class="small muted">Bono base</span> <input type="number" step="0.01" value="${+per.bono_base}" style="width:100px" onchange="bonoPeriodo('bono_base', this.value)" ${per.cerrado?'disabled':''}>
-      <span class="small muted">Pasó al fijo</span> <input type="number" step="0.01" value="${+per.monto_fijo}" style="width:100px" onchange="bonoPeriodo('monto_fijo', this.value)" ${per.cerrado?'disabled':''}>
+      <span class="small muted">Pasó al fijo</span> <input type="number" step="0.01" value="${+per.monto_fijo}" style="width:100px" onchange="bonoPeriodo('monto_fijo', this.value)" ${per.cerrado?'disabled':''}>${window._bonoFijoTxt ? `<span class="small muted">(${esc(window._bonoFijoTxt)})</span>` : ''}
       <span>Bono máximo por persona <b>${fmt(maxB)}</b></span>
       <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="btn sec" onclick="bonoEditarMetas()" ${per.cerrado?'disabled':''}>🎯 Metas del mes</button>
         <button class="btn sec" onclick="bonoCerrar(${!per.cerrado})">${per.cerrado?'🔓 Reabrir mes':'🔒 Cerrar mes'}</button></span>
