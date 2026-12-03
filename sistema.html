@@ -2191,7 +2191,10 @@ async function revisarPreciosSugeridos(){
   // o llena en bloque con el sugerido de Indar o con la regla 40/35/30; nada cambia hasta "Aplicar los palomeados".
   toast('Comparando contra la lista de Indar...');
   const prods = await traerTodo(()=>sb.from('productos').select('id,codigo,descripcion,costo,precio,stock').eq('activo',true).order('descripcion'));
-  const li = await traerTodo(()=>sb.from('lista_indar').select('codigo,precio_lista,promo_pct,precio_sugerido').order('codigo'));
+  // v-rapido: solo los códigos de los productos activos (antes bajaba las ~30 mil filas de Indar)
+  const cods = [...new Set(prods.map(p=>p.codigo).filter(Boolean))], li = [];
+  const lotes = []; for(let i=0;i<cods.length;i+=200) lotes.push(cods.slice(i,i+200));
+  for(let i=0;i<lotes.length;i+=6){ const rs = await Promise.all(lotes.slice(i,i+6).map(l=>sb.from('lista_indar').select('codigo,precio_lista,promo_pct,precio_sugerido').in('codigo', l))); rs.forEach(r=>{ if(r.error) throw r.error; li.push(...(r.data||[])); }); }
   const L = new Map(li.map(x=>[x.codigo, x]));
   const filas = [];
   for(const p of prods){
