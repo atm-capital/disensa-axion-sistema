@@ -8275,7 +8275,7 @@ async function calcularDinero(hoy){
     D.salioPagos = (pg.data||[]).reduce((s,x)=>s+ +x.monto,0);
     const pagosEf = (pg.data||[]).filter(x=>x.metodo==='efectivo').reduce((s,x)=>s+ +x.monto,0); // v206: ya se restaron de la caja
     const gs = await sb.from('gastos').select('monto,metodo').gt('creado', desdeISO);
-    D.salioGastos = (gs.data||[]).filter(x=>x.metodo!=='inventario').reduce((s,x)=>s+ +x.monto,0);
+    D.salioGastos = (gs.data||[]).filter(x=>x.metodo!=='inventario' && !/^(pagado por|vía CxP)/i.test(x.metodo||'')).reduce((s,x)=>s+ +x.monto,0); // v-banco-doble: gastos pagados vía CxP o por otra empresa ya salen en pagos_cxp / no son del banco de Axion
     const gastosEf = (gs.data||[]).filter(g=>g.metodo==='efectivo').reduce((s,x)=>s+ +x.monto,0);
     // v135: cobros de crédito no-efectivo también entran al banco
     let cobrosNoEf = 0;
