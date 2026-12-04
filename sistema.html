@@ -10319,7 +10319,7 @@ async function pedReglaPintar(pedidoId){ // panel dentro del pedido
     <b>💲 Precios a revisar con la regla (${filas.length})</b> <span class="small muted">· productos de este pedido o de su familia fuera de regla</span>
     <div class="tbl-scroll" style="margin-top:6px"><table><thead><tr><th>Producto</th><th class="num">Costo</th><th class="num">Precio hoy</th><th class="num">Margen hoy</th><th class="num">Regla</th><th class="num">Margen regla</th><th>Familia</th></tr></thead><tbody>
     ${filas.map((x,k)=>`<tr><td><b>${esc(x.p.codigo)}</b> ${esc((x.p.descripcion||'').slice(0,45))}</td><td class="num">${fmt(x.p.costo)}</td><td class="num">${fmt(x.p.precio)}</td><td class="num">${mPct(margenSV(+x.p.precio,+x.p.costo))}</td>
-      <td class="num">${x.fu?`<b>${fmt(x.reg)}</b> ${x.reg>+x.p.precio?'▲':'▼'} <button class="btn sm sec" onclick="pedReglaUsar(${k})">Usar</button>`:'✓'}</td><td class="num">${x.fu?'<b>'+mPct(margenSV(x.reg,+x.p.costo))+'</b>':'—'}</td>
+      <td class="num">${x.fu?`<b>${fmt(x.reg)}</b> ${x.reg>+x.p.precio?'▲':'▼'} <button class="btn sm sec" onclick="pedReglaUsar(${k})">Usar</button>`:'✓'}<div style="margin-top:4px;white-space:nowrap"><input type="number" step="1" min="1" id="prm-${k}" placeholder="otro $" style="width:76px;padding:3px 5px" oninput="pedReglaMargen(${k})" onkeydown="if(event.key==='Enter')pedReglaMano(${k})"> <button class="btn sm sec" onclick="pedReglaMano(${k})">Poner</button></div><div class="small muted" id="prm-m-${k}"></div></td><td class="num">${x.fu?'<b>'+mPct(margenSV(x.reg,+x.p.costo))+'</b>':'—'}</td>
       <td>${x.f && x.f.n>1 ? `<a class="link" style="cursor:pointer" onclick="pedReglaFamilia(${k})">${x.f.fuera?'⚠️ '+x.f.fuera+' de '+(x.f.n-1)+' fuera':'✓ pareja'} (${x.f.n})</a>` : '<span class="muted">—</span>'}</td></tr>`).join('')}
     </tbody></table></div>
     <button class="btn sm" style="margin-top:8px" onclick="pedReglaTodo()">👪 Ver y aplicar todo (productos + familias)</button></div>`;
@@ -10327,6 +10327,24 @@ async function pedReglaPintar(pedidoId){ // panel dentro del pedido
 function mPct(m){ // v260: margen sobre venta sin IVA en % para las tablas de la regla
   if(m===null || m===undefined || isNaN(m)) return '—';
   const v = Math.round(m*100); return '<span style="color:'+(v<25?'var(--rojo,#dc2626)':(v<30?'var(--ambar,#d97706)':'var(--verde,#16a34a)'))+'">'+v+'%</span>';
+}
+// v275: poner un precio a mano desde el pedido (sin irse a Inventario); se redondea hacia arriba al peso y muestra el margen
+function pedReglaMargen(k){
+  const x = (window._pedRegla||[])[k], el = $('prm-m-'+k); if(!x || !el) return;
+  const v = Math.ceil(+(($('prm-'+k)||{}).value||0));
+  el.innerHTML = v > 0 ? fmt(v)+' · margen '+mPct(margenSV(v,+x.p.costo)) : '';
+}
+async function pedReglaMano(k){
+  const x = (window._pedRegla||[])[k]; if(!x || !esAdmin()) return;
+  const v = Math.ceil(+(($('prm-'+k)||{}).value||0));
+  if(!(v > 0)){ toast('Escribe el precio que quieres', true); return; }
+  if(v/1.16 <= +x.p.costo && !confirm('Ojo: '+fmt(v)+' queda en o debajo del costo ('+fmt(+x.p.costo*1.16)+' con IVA). ¿Seguro?')) return;
+  if(!confirm('¿Cambiar el precio de '+x.p.codigo+' de '+fmt(x.p.precio)+' a '+fmt(v)+'?')) return;
+  const u = await sb.from('productos').update({precio:v, etiqueta_at:null}).eq('id', x.p.id);
+  if(u.error){ toast(errMsg(u.error), true); return; }
+  logEv('precios', 'Precio a mano desde pedido: '+x.p.codigo+' '+x.p.precio+' → '+v);
+  toast(x.p.codigo+' quedó en '+fmt(v)); x.p.precio = v;
+  pedReglaPintar(window._pedReglaId);
 }
 async function pedReglaUsar(k){
   const x = (window._pedRegla||[])[k]; if(!x || !esAdmin()) return;
