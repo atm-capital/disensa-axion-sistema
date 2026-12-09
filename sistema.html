@@ -1586,7 +1586,7 @@ function pintarVentas(){
       <div style="text-align:right;min-width:110px"><b style="font-size:16px">${fmt(v.total)}</b>
         ${esFinanzas() && !v.cancelada && u!==undefined?`<div><span class="badge ${u>=0?'b-verde':'b-rojo'}" title="Utilidad de esta venta (sin IVA) y % sobre lo vendido">${fmt(u)}${+v.total>0?' · '+Math.round(u/(+v.total/1.16)*100)+'%':''}</span></div>`:''}</div>
       <div style="white-space:nowrap">
-        <button class="btn sec sm" onclick="verVenta(${v.id})">Ver</button><button class="btn sec sm" title="Reimprimir ticket" onclick="reimprimirTicket(${v.id})">🖨</button>
+        <button class="btn sec sm" onclick="verVenta(${v.id})">Ver</button><button class="btn sec sm" title="Reimprimir ticket" onclick="reimprimirTicket(${v.id})">🖨</button>${!v.cancelada && puedeVender() && v.metodo_pago!=='apartado' && !v.externa && +v.total>0 ? `<button class="btn sec sm" title="Cambio: el cliente regresa un producto y se lleva otro" onclick="cambioVenta(${v.id})">🔄</button>`:''}
         ${!v.cancelada ? (esAdmin()
           ? (v.cancel_solicitada
             ? `<button class="btn sm" onclick="aprobarCanc(${v.id})">✅ Aprobar</button><button class="btn sec sm" onclick="rechazarCanc(${v.id})">Rechazar</button>`
@@ -1841,6 +1841,99 @@ async function cancelarVenta(id){
   else toast('Esa venta ya estaba cancelada');
   logEv('venta', (data==='cancelada'?'Canceló la venta #':data==='solicitada'?'Pidió cancelar la venta #':'Intentó cancelar la venta #')+id+' — '+motivo, {ref_tipo:'venta', ref_id:id, datos:{motivo:motivo, resultado:data}});
   vVentas();
+}
+// v277: cambio / devolución parcial de una venta (SQL 77 · registrar_cambio)
+async function cambioVenta(id){
+  const [vr, ir] = await Promise.all([
+    sb.from('ventas').select('id,folio,fecha,total,subtotal,descuento,metodo_pago,cancelada,notas,clientes(nombre)').eq('id', id).single(),
+    sb.from('venta_items').select('id,producto_id,cantidad,precio_unit,descripcion,granel').eq('venta_id', id).gt('cantidad', 0).order('id')
+  ]);
+  if(vr.error){ toast(errMsg(vr.error), true); return; }
+  const v = vr.data, items = ir.data||[];
+  const dias = (Date.now() - new Date(v.fecha).getTime())/86400000;
+  if(dias > 7 && !esAdmin()){ toast('La venta #'+v.folio+' tiene más de 7 días: ya no tiene cambio. Si es defecto de fábrica, pídelo a Andrés.', true); return; }
+  const disp = {};
+  await Promise.all(items.filter(i=>i.producto_id && !i.granel).map(async i=>{ const r = await sb.rpc('venta_item_devolvible', {p_item:i.id}); disp[i.id] = r.error ? +i.cantidad : +(r.data||0); }));
+  const factor = (+v.subtotal>0 && +v.descuento>0) ? (+v.subtotal - +v.descuento)/ +v.subtotal : 1;
+  window._cv = {v, items, disp, factor, lleva:[]};
+  abrirModal(`<h3>🔄 Cambio · venta #${v.folio}</h3>
+    <p class="small muted" style="margin:0 0 8px">${esc(v.clientes?.nombre||'Mostrador')} · ${new Date(v.fecha).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})} · ${fmt(v.total)}</p>
+    <div class="card" style="border-left:4px solid #d97706;padding:8px 10px;margin-bottom:10px;font-size:13px">
+      Solo <b>cambio</b>: el cliente regresa un producto y se lleva otro de <b>igual o mayor valor</b>; cobras solo la diferencia. <b>No se regresa efectivo.</b> Lo de granel, abierto, cortado o instalado no tiene cambio.</div>
+    <h4 style="margin:6px 0">1. ¿Qué regresa?</h4>
+    <table style="width:100%"><tbody>${items.map(i=>{
+      const no = !i.producto_id ? 'renglón libre' : (i.granel ? 'a granel: sin cambio' : (disp[i.id]<=0 ? 'ya se regresó' : ''));
+      return `<tr><td class="small">${esc(i.descripcion)}<br><span class="muted">${fmt(+i.precio_unit*factor)} c/u · vendidos ${+i.cantidad}</span></td>
+        <td class="num" style="width:110px">${no?`<span class="small muted">${no}</span>`:`<input type="number" min="0" max="${disp[i.id]}" step="1" value="0" data-cvi="${i.id}" oninput="cvCalc()" style="width:70px;padding:5px;text-align:right"> <span class="small muted">/ ${disp[i.id]}</span>`}</td></tr>`; }).join('')}</tbody></table>
+    <div class="field" style="margin-top:8px"><label>Motivo</label>
+      <select id="cv-mot" onchange="cvCalc()"><option value="">— elige —</option><option>No le quedó / medida equivocada</option><option>No era lo que buscaba</option><option>Defecto de fábrica</option><option>Otro</option></select>
+      <input id="cv-mot2" placeholder="Detalle (ej. necesitaba la de 40 cm)" style="margin-top:6px"></div>
+    <h4 style="margin:10px 0 6px">2. ¿Qué se lleva?</h4>
+    <input id="cv-q" placeholder="Busca por código o descripción…" oninput="cvBuscar()" style="width:100%;padding:8px">
+    <div id="cv-res" style="max-height:180px;overflow:auto"></div>
+    <div id="cv-lleva"></div>
+    <div id="cv-tot" class="card" style="margin-top:10px;padding:10px"></div>
+    <div class="field" id="cv-metw"><label>La diferencia se cobra en</label>
+      <select id="cv-met"><option value="efectivo">💵 Efectivo</option><option value="tarjeta">💳 Tarjeta</option><option value="transferencia">🏦 Transferencia</option></select></div>
+    <div class="acciones"><button class="btn sec" onclick="cerrarModal()">Cancelar</button><button class="btn" id="cv-ok" onclick="cvGuardar()">Registrar cambio</button></div>`, true);
+  cvCalc();
+}
+let _cvT = null;
+function cvBuscar(){
+  clearTimeout(_cvT);
+  _cvT = setTimeout(async ()=>{
+    const q = ($('cv-q').value||'').trim();
+    if(q.length < 2){ $('cv-res').innerHTML=''; return; }
+    const s = q.replace(/[%,()]/g,' ');
+    const r = await sb.from('productos').select('id,codigo,descripcion,precio,precio_unidad,granel,unidad_venta,stock,abierto,contenido').eq('activo', true)
+      .or(`codigo.ilike.%${s}%,descripcion.ilike.%${s}%,codigo_barras.eq.${s}`).limit(15);
+    const ps = r.data||[]; window._cvRes = ps;
+    $('cv-res').innerHTML = ps.length ? ps.map((p,k)=>{ const pr = p.granel ? +p.precio_unidad : +p.precio; const st = p.granel ? (+p.stock * +(p.contenido||1) + +(p.abierto||0)) : +p.stock;
+      return `<div style="display:flex;gap:8px;align-items:center;padding:6px 2px;border-bottom:1px solid var(--linea)"><div style="flex:1" class="small"><b>${esc(p.codigo||'')}</b> ${esc(p.descripcion)}<br><span class="muted">${fmt(pr)}${p.granel?' / '+esc(p.unidad_venta||'u'):''} · hay ${st}</span></div><button class="btn sm" ${st>0&&pr>0?'':'disabled'} onclick="cvAgregar(${k})">+</button></div>`; }).join('') : '<p class="small muted">Sin resultados</p>';
+  }, 250);
+}
+function cvAgregar(k){
+  const p = (window._cvRes||[])[k]; if(!p) return;
+  const ya = window._cv.lleva.find(x=>x.id===p.id);
+  if(ya) ya.cant += 1; else window._cv.lleva.push({id:p.id, desc:p.descripcion, precio: p.granel ? +p.precio_unidad : +p.precio, cant:1, granel:p.granel, u:p.unidad_venta});
+  $('cv-res').innerHTML=''; $('cv-q').value=''; cvCalc();
+}
+function cvQuitar(k){ window._cv.lleva.splice(k,1); cvCalc(); }
+function cvCant(k, val){ const x = window._cv.lleva[k]; if(x){ x.cant = Math.max(0, +val||0); } cvCalc(false); }
+function cvCalc(redibujar){
+  const c = window._cv; if(!c) return;
+  let reg = 0;
+  document.querySelectorAll('[data-cvi]').forEach(el=>{ const it = c.items.find(i=>i.id==el.dataset.cvi); let q = +el.value||0; const mx = c.disp[it.id]||0; if(q>mx){ q=mx; el.value=mx; } if(q<0){ q=0; el.value=0; } reg += Math.round(q * +it.precio_unit * c.factor * 100)/100; });
+  if(redibujar!==false) $('cv-lleva').innerHTML = c.lleva.length ? `<table style="width:100%;margin-top:6px"><tbody>${c.lleva.map((x,k)=>`<tr><td class="small">${esc(x.desc)}<br><span class="muted">${fmt(x.precio)}${x.granel?' / '+esc(x.u||'u'):''}</span></td><td class="num" style="width:90px"><input type="number" min="0" step="${x.granel?'0.01':'1'}" value="${x.cant}" oninput="cvCant(${k},this.value)" style="width:70px;padding:5px;text-align:right"></td><td style="width:30px"><button class="btn sec sm" onclick="cvQuitar(${k})">✕</button></td></tr>`).join('')}</tbody></table>` : '<p class="small muted" style="margin:6px 0">Busca y agrega lo que se lleva.</p>';
+  const lleva = c.lleva.reduce((s,x)=>s + Math.round(x.cant * x.precio * 100)/100, 0);
+  const dif = Math.round((lleva - reg)*100)/100;
+  c.reg = reg; c.llevaTot = lleva; c.dif = dif;
+  $('cv-tot').innerHTML = `<div style="display:flex;justify-content:space-between"><span>Regresa</span><b>− ${fmt(reg)}</b></div>
+    <div style="display:flex;justify-content:space-between"><span>Se lleva</span><b>${fmt(lleva)}</b></div>
+    <div style="display:flex;justify-content:space-between;border-top:1px solid var(--linea);margin-top:4px;padding-top:4px;font-size:17px"><span>${dif>=0?'Cobrar diferencia':'⚠️ Falta para cubrir lo que regresa'}</span><b style="color:${dif>=0?'inherit':'#b91c1c'}">${fmt(Math.abs(dif))}</b></div>
+    ${dif<0?`<p class="small" style="color:#b91c1c;margin:6px 0 0">${esAdmin()?'Como admin puedes registrarlo: se le regresan '+fmt(-dif)+' en efectivo (solo por defecto de fábrica).':'No se regresa efectivo: que se lleve algo de igual o mayor valor. Si es defecto de fábrica, pídelo a Andrés.'}</p>`:''}`;
+  $('cv-metw').style.display = dif>0 ? '' : 'none';
+}
+async function cvGuardar(){
+  const c = window._cv; cvCalc(false);
+  const dev = [...document.querySelectorAll('[data-cvi]')].map(el=>({item_id:+el.dataset.cvi, cantidad:+el.value||0})).filter(x=>x.cantidad>0);
+  if(!dev.length){ toast('Marca qué producto regresa', true); return; }
+  const mot = $('cv-mot').value; const det = ($('cv-mot2').value||'').trim();
+  if(!mot){ toast('Elige el motivo', true); return; }
+  if(mot==='Otro' && det.length < 5){ toast('Escribe el motivo', true); return; }
+  const lleva = c.lleva.filter(x=>x.cant>0).map(x=>({producto_id:x.id, cantidad:x.cant}));
+  if(c.dif < 0 && !esAdmin()){ toast('Lo que se lleva vale menos que lo que regresa. No se regresa efectivo.', true); return; }
+  if(c.dif < 0 && !confirm('Se le van a REGRESAR '+fmt(-c.dif)+' en efectivo del cajón. ¿Es por defecto de fábrica?')) return;
+  if(!lleva.length && !esAdmin()){ toast('Agrega lo que se lleva el cliente', true); return; }
+  $('cv-ok').disabled = true;
+  const met = c.dif > 0 ? $('cv-met').value : 'efectivo';
+  const {data, error} = await sb.rpc('registrar_cambio', {p_origen:c.v.id, p_devuelve:dev, p_items:lleva, p_metodo:met, p_motivo:(mot+(det?' · '+det:''))});
+  if(error){ $('cv-ok').disabled = false; toast(errMsg(error), true); return; }
+  logEv('venta', 'Cambio de la venta #'+c.v.folio+' → venta #'+data.folio+' · '+data.resumen+' · diferencia '+fmt(data.diferencia), {ref_tipo:'venta', ref_id:data.venta_id, datos:data});
+  cerrarModal();
+  toast(+data.diferencia>0 ? 'Cambio registrado (#'+data.folio+'). Cobra '+fmt(data.diferencia)+' ✓' : (+data.diferencia<0 ? 'Registrado. Regresa '+fmt(-data.diferencia)+' en efectivo' : 'Cambio registrado (#'+data.folio+'), sin diferencia ✓'));
+  vVentas();
+  if(confirm('¿Imprimir ticket del cambio?')) reimprimirTicket(data.venta_id);
 }
 async function aprobarCanc(id){ // v270: aprobar usa el motivo que puso la tienda (no lo vuelve a pedir)
   const r = await sb.from('ventas').select('folio,total,cancel_motivo').eq('id', id).single();
