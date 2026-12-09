@@ -1863,7 +1863,7 @@ async function cambioVenta(id){
     <h4 style="margin:6px 0">1. ¿Qué regresa?</h4>
     <table style="width:100%"><tbody>${items.map(i=>{
       const no = !i.producto_id ? 'renglón libre' : (i.granel ? 'a granel: sin cambio' : (disp[i.id]<=0 ? 'ya se regresó' : ''));
-      return `<tr><td class="small">${esc(i.descripcion)}<br><span class="muted">${fmt(+i.precio_unit*factor)} c/u · vendidos ${+i.cantidad}</span></td>
+      return `<tr><td class="small">${esc(i.descripcion)}<br><span class="muted">${fmt(factor<1?Math.ceil(+i.precio_unit*factor-0.001):+i.precio_unit)} c/u · vendidos ${+i.cantidad}</span></td>
         <td class="num" style="width:110px">${no?`<span class="small muted">${no}</span>`:`<input type="number" min="0" max="${disp[i.id]}" step="1" value="0" data-cvi="${i.id}" oninput="cvCalc()" style="width:70px;padding:5px;text-align:right"> <span class="small muted">/ ${disp[i.id]}</span>`}</td></tr>`; }).join('')}</tbody></table>
     <div class="field" style="margin-top:8px"><label>Motivo</label>
       <select id="cv-mot" onchange="cvCalc()"><option value="">— elige —</option><option>No le quedó / medida equivocada</option><option>No era lo que buscaba</option><option>Defecto de fábrica</option><option>Otro</option></select>
@@ -1903,7 +1903,7 @@ function cvCant(k, val){ const x = window._cv.lleva[k]; if(x){ x.cant = Math.max
 function cvCalc(redibujar){
   const c = window._cv; if(!c) return;
   let reg = 0;
-  document.querySelectorAll('[data-cvi]').forEach(el=>{ const it = c.items.find(i=>i.id==el.dataset.cvi); let q = +el.value||0; const mx = c.disp[it.id]||0; if(q>mx){ q=mx; el.value=mx; } if(q<0){ q=0; el.value=0; } reg += Math.round(q * +it.precio_unit * c.factor * 100)/100; });
+  document.querySelectorAll('[data-cvi]').forEach(el=>{ const it = c.items.find(i=>i.id==el.dataset.cvi); let q = +el.value||0; const mx = c.disp[it.id]||0; if(q>mx){ q=mx; el.value=mx; } if(q<0){ q=0; el.value=0; } const _r = Math.round(q * +it.precio_unit * c.factor * 100)/100; reg += c.factor<1 ? Math.ceil(_r - 0.001) : _r; /* v277b: con descuento, al peso hacia arriba */ });
   if(redibujar!==false) $('cv-lleva').innerHTML = c.lleva.length ? `<table style="width:100%;margin-top:6px"><tbody>${c.lleva.map((x,k)=>`<tr><td class="small">${esc(x.desc)}<br><span class="muted">${fmt(x.precio)}${x.granel?' / '+esc(x.u||'u'):''}</span></td><td class="num" style="width:90px"><input type="number" min="0" step="${x.granel?'0.01':'1'}" value="${x.cant}" oninput="cvCant(${k},this.value)" style="width:70px;padding:5px;text-align:right"></td><td style="width:30px"><button class="btn sec sm" onclick="cvQuitar(${k})">✕</button></td></tr>`).join('')}</tbody></table>` : '<p class="small muted" style="margin:6px 0">Busca y agrega lo que se lleva.</p>';
   const lleva = c.lleva.reduce((s,x)=>s + Math.round(x.cant * x.precio * 100)/100, 0);
   const dif = Math.round((lleva - reg)*100)/100;
