@@ -9023,8 +9023,9 @@ function compraHecha(id){
     <p style="margin:0 0 10px"><b>${esc(s.concepto)}</b></p>
     <div class="frow">
       <div class="field"><label>¿Cuánto costó al final?</label><input id="ch-monto" type="number" step="0.01" value="${+s.monto||''}" style="font-size:18px"></div>
-      <div class="field"><label>¿De dónde salió?</label><select id="ch-metodo"><option value="efectivo">💵 Efectivo de caja</option><option value="boveda">🏠 Efectivo de bóveda (caja fuerte)</option><option value="transferencia">🏦 Transferencia</option><option value="tarjeta">💳 Tarjeta</option></select></div>
+      <div class="field"><label>¿De dónde salió?</label><select id="ch-metodo" style="border:2px solid #d97706"><option value="">— elige —</option><option value="boveda">🏠 Efectivo de la caja fuerte</option><option value="efectivo">🗄️ Efectivo del cajón (ventas del día)</option><option value="transferencia">🏦 Transferencia</option><option value="tarjeta">💳 Tarjeta</option></select></div>
     </div>
+    <div class="field"><label>¿Qué día se pagó?</label><input type="date" id="ch-fecha" value="${hoyMX()}"></div>
     <div class="field"><label>Tipo</label><select id="ch-tipo"><option value="gasto">💸 Gasto</option><option value="inversion">🏗️ Inversión (queda como equipo)</option></select></div>
     <div class="field"><label>📎 Foto del ticket (si la tienes)</label>
       <input type="file" id="ch-file" accept="image/*,application/pdf"></div>
@@ -9035,6 +9036,8 @@ async function guardarCompraHecha(id){
   const s = (window._gsData||[]).find(x=>x.id===id); if(!s) return;
   const monto = +($('ch-monto').value||0);
   if(monto<=0){ toast('Pon cuánto costó', true); return; }
+  if(!$('ch-metodo').value){ toast('Elige de dónde salió el dinero (caja fuerte, cajón, transferencia o tarjeta)', true); return; } // v278
+  const chFecha = ($('ch-fecha') && $('ch-fecha').value) || hoyMX();
   let chPath = null;
   const chF = $('ch-file') && $('ch-file').files && $('ch-file').files[0];
   if(chF){
@@ -9044,7 +9047,7 @@ async function guardarCompraHecha(id){
     if(up.error){ toast('No se pudo subir el ticket: '+errMsg(up.error), true); return; }
   }
   const fila = {concepto: s.concepto+' (pedido por '+(s.nombre||'tienda')+')', categoria:'Equipo tienda', monto,
-    metodo: ($('ch-metodo').value==='boveda' ? 'efectivo' : $('ch-metodo').value), tipo: $('ch-tipo').value, usuario_id: sesion.user.id, comprobante_path: chPath};
+    metodo: ($('ch-metodo').value==='boveda' ? 'efectivo' : $('ch-metodo').value), tipo: $('ch-tipo').value, usuario_id: sesion.user.id, comprobante_path: chPath, fecha: chFecha};
   let {error} = await sb.from('gastos').insert(fila);
   if(error && /tipo|metodo/i.test(error.message||'')){ const o={...fila}; delete o.tipo; delete o.metodo; ({error} = await sb.from('gastos').insert(o)); }
   if(error){ toast(errMsg(error), true); return; }
@@ -9052,7 +9055,7 @@ async function guardarCompraHecha(id){
   // v271: si salió de la bóveda (caja fuerte) se registra como salida de caja chica, no del cajón del día
   const chBov = $('ch-metodo').value==='boveda';
   if(fila.metodo==='efectivo'){
-    try{ await sb.from('caja_movs').insert({tipo: chBov ? 'retiro' : 'gasto', origen: chBov ? 'chica' : 'cajon', monto, concepto:'Compra: '+s.concepto+(chBov ? ' (de bóveda)' : ''),
+    try{ await sb.from('caja_movs').insert({tipo: chBov ? 'retiro' : 'gasto', origen: chBov ? 'chica' : 'cajon', monto, concepto:'Compra: '+s.concepto+(chBov ? ' (de bóveda)' : ''), fecha: chFecha,
       usuario_id: sesion.user.id, nombre:(typeof perfil!=='undefined'&&perfil?perfil.nombre:'')}); }catch(e){}
   }
   await sb.from('gasto_solicitudes').update({estado:'comprada', monto_final:monto, comprobante_path:chPath, resuelto_en:new Date().toISOString()}).eq('id',id);
