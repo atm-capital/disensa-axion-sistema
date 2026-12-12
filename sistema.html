@@ -7113,7 +7113,7 @@ async function vCaja(){
   const LOCK = '<span title="Se muestra después de hacer el corte">🔒</span>';
   const ico = {efectivo:'💵',tarjeta:'💳',transferencia:'🏦',ak_pago:'📱',credito:'📄',apartado:'📦',mixto:'🔀','mixto (no efectivo)':'🔀',mercadolibre:'🛒',amazon:'🅰️'};
   $('vtools').innerHTML = `<input type="date" value="${f}" onchange="window._cajaFecha=this.value; vCaja()" style="padding:8px;border:1px solid var(--linea);border-radius:8px">
-    ${puedeVender()?`<button class="btn sec" onclick="movCaja()">💸 Retiro / gasto</button> <button class="btn sec" onclick="compraLocal()">🧾 Compra a proveedor local</button>`:''}
+    ${puedeVender()?`<button class="btn" onclick="pagoRapido('aseo')">🧹 Pagué aseo</button> <button class="btn" onclick="pagoRapido('basura')">🗑️ Pagué basura</button> <button class="btn sec" onclick="movCaja()">💸 Retiro / gasto</button> <button class="btn sec" onclick="compraLocal()">🧾 Compra a proveedor local</button>`:''}
     ${esAdmin()?`<button class="btn sec" onclick="configFondo(${fondoFijo})">⚙️ Fondo fijo</button>`:''}`;
   $('v-caja').innerHTML = `
     <div class="kpis">
@@ -8944,7 +8944,22 @@ function pedirCompra(){
       <button class="btn" onclick="guardarPedirCompra()">Enviar</button></div>`);
   setTimeout(()=>$('pc-con')?.focus(), 100);
 }
+// v278: aseo y basura en un toque, sin pedir permiso. Usa las mismas reglas de guardarMovCaja
+// (aseo máx $400 y una vez por semana; basura máx $10; si se pasa, se bloquea y avisa a los socios).
+function pagoRapido(que){
+  const A = que==='aseo';
+  abrirModal(`<h3>${A?'🧹 Pago de aseo':'🗑️ Pago de basura'}</h3>
+    <p class="small muted" style="margin:0 0 10px">No necesita permiso. ${A?'Máximo $400 y una vez por semana.':'Máximo $10.'} Si se pasa, se bloquea y les llega el aviso a los socios.</p>
+    <input type="hidden" id="mc-tipo" value="gasto"><input type="hidden" id="mc-aut" value="${que}">
+    <input type="hidden" id="mc-paraque" value="🏪 Para la tienda (operación/mantenimiento)">
+    <div class="field"><label>Monto</label><input type="number" id="mc-monto" step="0.01" value="${A?400:10}" style="font-size:20px"></div>
+    <div class="field"><label>¿De dónde salió el dinero?</label><select id="mc-origen" style="border:2px solid #d97706"><option value="">— elige —</option><option value="cajon">🗄️ Del cajón (ventas del día)</option><option value="chica">🏠 De la caja fuerte</option></select></div>
+    <div class="field"><label>${A?'¿A quién se le pagó?':'Nota (opcional)'}</label><input id="mc-con" value="${A?'SUELDO ASEO ':'BASURA'}" placeholder="${A?'Ej. SUELDO ASEO Cristina':''}"></div>
+    <div class="acciones"><button class="btn sec" onclick="cerrarModal()">Cancelar</button><button class="btn" onclick="guardarMovCaja()">Registrar</button></div>`);
+}
 async function guardarPedirCompra(){
+  const con0 = ($('pc-con').value||'').trim();
+  if(/\b(aseo|basura|limpieza de la tienda)\b/i.test(con0) && !/art[ií]culos|cloro|jab[oó]n|escoba|trapeador|bolsa/i.test(con0)){ cerrarModal(); toast('El aseo y la basura NO necesitan permiso: regístralos en Caja con el botón 🧹 Pagué aseo / 🗑️ Pagué basura.', true); return; } // v278
   const con = ($('pc-con').value||'').trim();
   if(!con){ toast('Escribe qué necesitan', true); return; }
   const {error} = await sb.from('gasto_solicitudes').insert({concepto:con, motivo:($('pc-mot').value||'').trim(),
