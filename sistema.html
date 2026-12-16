@@ -2812,7 +2812,8 @@ function cambiarCant(i, v){
 function costoRow(c){ // costo CON IVA por unidad del renglón (0 si no se conoce: renglón libre o sin costo)
   if(!c.producto_id) return 0;
   const p = prodCache.find(x=>x.id===c.producto_id); if(!p || !(+p.costo>0)) return 0;
-  const u = c.granel ? +p.costo / (+p.contenido||1) : +p.costo;
+  const cb = (c._promo && +p.costo_real>0) ? Math.min(+p.costo, +p.costo_real) : +p.costo; // v279: en promo cuenta el costo real (regalos del proveedor)
+  const u = c.granel ? cb / (+p.contenido||1) : cb;
   return Math.round(u*1.16*100)/100;
 }
 // v203: margen sobre venta sin IVA — SOLO lo ve el admin (los vendedores no ven costos)
@@ -2847,8 +2848,37 @@ function aplicarMaestro(){
   if(el) el.innerHTML = p>0 ? `🔧 Precio maestro: −${p}% aplicado a toda la venta (puedes ajustar renglones a mano)` : '';
   pintarCarrito();
 }
+// v279: promociones de paquete que se aplican solas (SQL 78: promos / promo_componentes / promo_validar)
+window._promos = null;
+async function promosCargar(){
+  const r = await sb.from('promos').select('id,nombre,precio,activo,desde,hasta,promo_componentes(grupo,cantidad,codigos)').eq('activo', true);
+  const hoy = hoyMX();
+  window._promos = (r.data||[]).filter(p=>(!p.desde || p.desde<=hoy) && (!p.hasta || p.hasta>=hoy));
+  if(carrito.length && $('nv-carrito')) pintarCarrito();
+}
+function promoSync(){
+  if(window._promos===null){ window._promos = []; promosCargar(); return; }
+  for(let i=carrito.length-1; i>=0; i--) if(carrito[i].promo_id) carrito.splice(i,1);
+  carrito.forEach(c=>{ delete c._promo; });
+  const K = s=>String(s||'').toUpperCase();
+  const disp = {};
+  carrito.forEach(c=>{ if(c.producto_id && !c.granel) disp[K(c.codigo)] = (disp[K(c.codigo)]||0) + (+c.cantidad||0); });
+  (window._promos||[]).forEach(p=>{
+    const comps = p.promo_componentes||[]; if(!comps.length) return;
+    let n = Infinity;
+    comps.forEach(cp=>{ const t = (cp.codigos||[]).reduce((s,cd)=>s+(disp[K(cd)]||0),0); n = Math.min(n, Math.floor(t/(+cp.cantidad||1))); });
+    if(!isFinite(n) || n<1) return;
+    let suma = 0; // descuento = suma de precios de lista − precio del paquete (igual que promo_descuento en la base)
+    comps.forEach(cp=>{ const pr = Math.max(0, ...(cp.codigos||[]).map(cd=>{ const q = prodCache.find(x=>K(x.codigo)===K(cd)); return q ? +q.precio : 0; })); suma += (+cp.cantidad||1)*pr; });
+    const d = Math.round((suma - (+p.precio))*100)/100; if(d<=0) return;
+    comps.forEach(cp=>{ let falta = n*(+cp.cantidad||1);
+      (cp.codigos||[]).forEach(cd=>{ const k = K(cd), u = Math.min(falta, disp[k]||0); if(u>0){ disp[k] -= u; falta -= u; carrito.forEach(c=>{ if(K(c.codigo)===k) c._promo = true; }); } }); });
+    carrito.push({producto_id:null, codigo:'PROMO', desc:'🎁 Promo '+p.nombre, cantidad:n, base:-d, precio_unit:-d, max:n, libre:true, promo_id:p.id});
+  });
+}
 function pintarCarrito(){
-  $('nv-carrito').innerHTML = carrito.map((c,i)=>`
+  promoSync(); // v279
+  $('nv-carrito').innerHTML = carrito.map((c,i)=> c.promo_id ? `<tr style="background:#fef3c7"><td colspan="3"><b>${esc(c.desc)}</b>${c.cantidad>1?' ×'+c.cantidad:''}<br><span class="small muted">Se aplica sola: el ticket trae el paquete completo</span></td><td class="num"><b style="color:#b91c1c">${fmt(Math.round(c.cantidad*c.precio_unit*100)/100)}</b></td><td></td></tr>` : `
     <tr><td style="max-width:180px"><b>${esc(c.codigo)}</b>${c.granel?' <span class="badge b-azul">📏</span>':''}${c.libre?' <span class="badge b-gris">✍️</span>':''}<br><span class="small muted">${esc(c.desc.slice(0,40))}</span>${c.libre||c.granel?'':trTierHtml(c.codigo)}</td>
     ${c.granel
       ? `<td><input value="${c.cantidad}" readonly style="background:#eef2ff;cursor:pointer" title="Clic para cambiar los ${esc(c.unidad||'')}s" onclick="pedirCantidadGranel(${c.producto_id})"></td>
@@ -2964,7 +2994,7 @@ async function guardarVenta(){
   if(+($('nv-desc').value||0)>0 && !$('nv-cliente').value){ toast('Para dar descuento hay que elegir un cliente registrado. Sin cliente no hay descuento.', true); $('nv-cliente').focus(); return; } // v256
   $('nv-guardar').disabled = true;
   const items = carrito.map(c=>({producto_id:c.producto_id||null, cantidad:c.cantidad,
-    precio_unit:c.precio_unit, descripcion: c.producto_id ? null : c.desc}));
+    precio_unit:c.precio_unit, descripcion: c.producto_id ? null : c.desc, promo_id: c.promo_id||null})); // v279
   const {data, error} = esMixto
     ? await sb.rpc('registrar_venta_mixta', { p_items: items, p_cliente_id: $('nv-cliente').value ? +$('nv-cliente').value : null,
         p_descuento: +($('nv-desc').value||0), p_notas: cotNotaVenta(), p_pagos: pagosMx })
