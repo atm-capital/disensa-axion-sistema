@@ -7064,6 +7064,21 @@ function desdeConteo(x, conteo){
   if(fx !== fc) return fx > fc;
   return !!(x.creado && conteo.creado && String(x.creado) > String(conteo.creado));
 }
+// v280: saldo de la caja fuerte (caja chica), UNA sola fórmula para todo el sistema.
+// = último conteo + lo que entró de los cortes + retiros del cajón que se guardaron
+//   + ENTRADAS a la caja fuerte (reversas/correcciones)  − gastos/retiros pagados de la caja fuerte
+//   − entradas al cajón que salieron de la caja fuerte − depósitos al banco.
+function calcChica(conteo, cortes, movs, deps){
+  const d = x => desdeConteo(x, conteo);
+  const suma = (a,f) => (a||[]).filter(x=>d(x)&&f(x)).reduce((s,x)=>s+ +x.monto,0);
+  const deCortes = (cortes||[]).filter(d).reduce((s,x)=>s+ +(x.deposito||0),0);
+  const retirosCajon = suma(movs, m=>m.tipo==='retiro'&&m.origen!=='chica'&&m.origen!=='akpago');
+  const salidasChica = suma(movs, m=>m.tipo!=='entrada'&&m.origen==='chica');
+  const entradasChica = suma(movs, m=>m.tipo==='entrada'&&m.origen==='chica');
+  const entradasCajon = suma(movs, m=>m.tipo==='entrada'&&m.origen!=='chica'&&m.origen!=='akpago'&&m.origen!=='apartado');
+  const banco = suma(deps, ()=>true);
+  return Math.round(((conteo?+conteo.monto:0) + deCortes + retirosCajon + entradasChica - salidasChica - entradasCajon - banco)*100)/100;
+}
 // ===== v117-v118: panel ¿dónde está el efectivo? con ancla de conteo físico =====
 async function pintarEfectivo(cajon, ciego){ // v162: ciego → no muestra cuánto debería haber en el cajón
   const el = $('efectivo-panel'); if(!el) return;
@@ -7081,7 +7096,7 @@ async function pintarEfectivo(cajon, ciego){ // v162: ciego → no muestra cuán
   const bancoDesde = S(dp.data,()=>true);
   const base = conteo ? +conteo.monto : 0;
   // v140: lo pagado con dinero de la caja fuerte (origen='chica') sale de la caja chica, no del cajón
-  const chica = Math.round((base + deCortes + S(mv.data,m=>m.tipo==='retiro'&&m.origen!=='chica'&&m.origen!=='akpago') - S(mv.data,m=>m.tipo!=='entrada'&&m.origen==='chica') - S(mv.data,m=>m.tipo==='entrada'&&m.origen!=='akpago'&&m.origen!=='apartado') - bancoDesde)*100)/100;
+  const chica = calcChica(conteo, ct.data, mv.data, dp.data); /* v280: una sola fórmula para Corte y Finanzas */
   window._chicaActual = chica;
   const mes = hoyMX().slice(0,7);
   const bancoMes = ((dp.data||[]).filter(d=>String(d.fecha).startsWith(mes))).reduce((s,x)=>s+ +x.monto,0);
@@ -7135,7 +7150,7 @@ async function vCaja(){
   const totOtros = Object.values(otros).reduce((s,x)=>s+x,0);
   const deChica = movs.filter(m=>m.tipo!=='entrada'&&m.origen==='chica').reduce((s,m)=>s+ +m.monto,0); // v140: pagado de la caja fuerte, no toca el cajón
   const retiros = movs.filter(m=>m.tipo!=='entrada'&&m.origen!=='chica').reduce((s,m)=>s+ +m.monto,0);
-  const entradas = movs.filter(m=>m.tipo==='entrada').reduce((s,m)=>s+ +m.monto,0);
+  const entradas = movs.filter(m=>m.tipo==='entrada'&&m.origen!=='chica').reduce((s,m)=>s+ +m.monto,0); /* v280: una entrada a la caja fuerte no entra al cajón */
   const fondoUsar = corte ? +corte.fondo : (prev ? +prev.deja_fondo : fondoFijo);
   const esperado = Math.round((fondoUsar + efectivo + entradas - retiros)*100)/100;
   const ciego = !esFinanzas() && !corte; // v162: vendedor sin corte del día → no ve cuánto efectivo "debería" haber
@@ -8377,8 +8392,7 @@ async function calcularDinero(hoy){
     const conteoC = ((ccc.data)||[])[0] || null;
     const desdeC = x => desdeConteo(x, conteoC); // v161
     const SC = (a,f)=>((a||[]).filter(x=>desdeC(x)&&f(x)).reduce((s,x)=>s+ +x.monto,0));
-    D.cajaChica = Math.round(((conteoC?+conteoC.monto:0) + ((ctc.data)||[]).filter(desdeC).reduce((s,x)=>s+ +(x.deposito||0),0)
-      + SC(mvc.data,m=>m.tipo==='retiro'&&m.origen!=='chica'&&m.origen!=='akpago') - SC(mvc.data,m=>m.tipo!=='entrada'&&m.origen==='chica') - SC(mvc.data,m=>m.tipo==='entrada'&&m.origen!=='akpago'&&m.origen!=='apartado') - SC(dpc.data,()=>true))*100)/100; // v140
+    D.cajaChica = calcChica(conteoC, ctc.data, mvc.data, dpc.data); /* v280 */
     if(!D.cap){ D.banco = 0; D.otros = 0; D.desde = null; return D; }
     D.banco = +D.cap.banco; D.otros = +D.cap.otros;
     D.desde = D.cap.fecha;
