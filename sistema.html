@@ -7064,74 +7064,45 @@ function desdeConteo(x, conteo){
   if(fx !== fc) return fx > fc;
   return !!(x.creado && conteo.creado && String(x.creado) > String(conteo.creado));
 }
-// v280: saldo de la caja fuerte (caja chica), UNA sola fórmula para todo el sistema.
-// = último conteo + lo que entró de los cortes + retiros del cajón que se guardaron
-//   + ENTRADAS a la caja fuerte (reversas/correcciones)  − gastos/retiros pagados de la caja fuerte
-//   − entradas al cajón que salieron de la caja fuerte − depósitos al banco.
-function calcChica(conteo, cortes, movs, deps){
-  const d = x => desdeConteo(x, conteo);
-  const suma = (a,f) => (a||[]).filter(x=>d(x)&&f(x)).reduce((s,x)=>s+ +x.monto,0);
-  const deCortes = (cortes||[]).filter(d).reduce((s,x)=>s+ +(x.deposito||0),0);
-  const retirosCajon = suma(movs, m=>m.tipo==='retiro'&&m.origen!=='chica'&&m.origen!=='akpago');
-  const salidasChica = suma(movs, m=>m.tipo!=='entrada'&&m.origen==='chica');
-  const entradasChica = suma(movs, m=>m.tipo==='entrada'&&m.origen==='chica');
-  const entradasCajon = suma(movs, m=>m.tipo==='entrada'&&m.origen!=='chica'&&m.origen!=='akpago'&&m.origen!=='apartado');
-  const banco = suma(deps, ()=>true);
-  return Math.round(((conteo?+conteo.monto:0) + deCortes + retirosCajon + entradasChica - salidasChica - entradasCajon - banco)*100)/100;
+/* v282: la cuenta de la caja fuerte vive SOLO en la base (SQL 79: caja_fuerte_cuenta + vista caja_movs_efecto).
+   Aquí no se calcula nada: se pide la cuenta renglón por renglón y "debe haber" es la suma. */
+async function cuentaFuerte(){
+  const r = await sb.rpc('caja_fuerte_cuenta');
+  if(r.error) throw r.error;
+  const L = r.data||[];
+  return {L:L, total: Math.round(L.reduce(function(s,x){ return s + +x.monto; },0)*100)/100};
 }
-/* v281: la MISMA cuenta de calcChica, renglón por renglón, para que cualquiera la revise */
-function cuentaChica(conteo, cortes, movs, deps){
-  const d = x => desdeConteo(x, conteo);
-  const L = [];
-  if(conteo) L.push({f:conteo.fecha, t:'Conteo físico (punto de partida)', m:+conteo.monto});
-  (cortes||[]).filter(x=>d(x)&&+(x.deposito||0)).forEach(x=>L.push({f:x.fecha, t:'Corte del día: pasa a la caja fuerte', m:+x.deposito}));
-  (movs||[]).filter(d).forEach(m=>{
-    if(m.tipo==='retiro'&&m.origen!=='chica'&&m.origen!=='akpago') L.push({f:m.fecha, t:'Retiro del cajón guardado: '+(m.concepto||''), m:+m.monto});
-    else if(m.tipo==='entrada'&&m.origen==='chica') L.push({f:m.fecha, t:'Entra a la caja fuerte: '+(m.concepto||''), m:+m.monto});
-    else if(m.tipo!=='entrada'&&m.origen==='chica') L.push({f:m.fecha, t:'Sale de la caja fuerte: '+(m.concepto||''), m:-m.monto});
-    else if(m.tipo==='entrada'&&m.origen!=='akpago'&&m.origen!=='apartado') L.push({f:m.fecha, t:'Sale de la caja fuerte al cajón: '+(m.concepto||''), m:-m.monto});
-  });
-  (deps||[]).filter(d).forEach(x=>L.push({f:x.fecha, t:'Depósito al banco: '+(x.referencia||''), m:-x.monto}));
-  L.sort((a,b)=>String(a.f).localeCompare(String(b.f)));
-  return L;
+/* lo que un movimiento le hace al cajón (viene de la vista caja_movs_efecto) */
+function entraCajon(m){ return Math.max(+(m.ef_cajon||0), 0); }
+function saleCajon(m){ return Math.max(-(+(m.ef_cajon||0)), 0); }
+/* registra un movimiento de caja automático y AVISA si no se pudo (antes fallaba en silencio) */
+async function movCajaAuto(fila){
+  const r = await sb.from('caja_movs').insert(fila).select('id').single();
+  if(r.error){ alert('⚠️ OJO: el movimiento de CAJA no se registró ('+errMsg(r.error)+').\n\nRegístralo a mano en Corte de caja o la caja no va a cuadrar:\n'+(fila.tipo||'')+' '+fmt(fila.monto)+' · '+(fila.concepto||'')); try{ logEv('caja_mov','FALLÓ movimiento automático: '+(fila.concepto||'')+' '+fmt(fila.monto)+' — '+errMsg(r.error)); }catch(e){} }
+  return r;
 }
+function origenEfectivo(){ return confirm('¿De dónde salió el EFECTIVO?\n\nAceptar = de la CAJA FUERTE\nCancelar = del CAJÓN del día') ? 'chica' : 'cajon'; }
 async function verCuentaChica(){
-  const [ct, mv, dp, cc] = await Promise.all([
-    sb.from('cortes_caja').select('fecha,deposito,creado'),
-    sb.from('caja_movs').select('tipo,monto,fecha,origen,creado,concepto'),
-    sb.from('depositos_cuenta').select('monto,fecha,creado,referencia'),
-    sb.from('caja_chica_conteos').select('*').order('id',{ascending:false}).limit(1)
-  ]);
-  const conteo = (cc.data||[])[0]||null;
-  const L = cuentaChica(conteo, ct.data, mv.data, dp.data);
-  const total = calcChica(conteo, ct.data, mv.data, dp.data);
+  let C; try{ C = await cuentaFuerte(); }catch(e){ toast('No se pudo traer la cuenta: '+errMsg(e), true); return; }
   let acc = 0;
-  abrirModal(`<h3>📋 ¿Por qué debe haber ${fmt(total)} en la caja fuerte?</h3>
+  abrirModal(`<h3>📋 ¿Por qué debe haber ${fmt(C.total)} en la caja fuerte?</h3>
     <p class="small muted" style="margin:0 0 8px">Lo que entra suma, lo que sale resta. Si un renglón está mal o falta uno, ahí está la diferencia.</p>
     <div style="max-height:60vh;overflow:auto"><table><thead><tr><th>Fecha</th><th>Concepto</th><th style="text-align:right">Monto</th><th style="text-align:right">Debe haber</th></tr></thead><tbody>
-    ${L.map(x=>{ acc=Math.round((acc+x.m)*100)/100; return `<tr><td class="small">${fecha(x.f)}</td><td class="small">${esc(x.t)}</td><td style="text-align:right;color:${x.m<0?'#b91c1c':'#15803d'}">${x.m<0?'−':'+'}${fmt(Math.abs(x.m))}</td><td style="text-align:right"><b>${fmt(acc)}</b></td></tr>`; }).join('')}
+    ${C.L.map(x=>{ const m=+x.monto; acc=Math.round((acc+m)*100)/100; return `<tr><td class="small">${fecha(x.fecha)}</td><td class="small">${esc(x.concepto)}</td><td style="text-align:right;color:${m<0?'#b91c1c':'#15803d'}">${m<0?'−':'+'}${fmt(Math.abs(m))}</td><td style="text-align:right"><b>${fmt(acc)}</b></td></tr>`; }).join('')}
     </tbody></table></div>
-    <p style="margin:10px 0 0;font-size:17px">Debe haber: <b>${fmt(total)}</b></p>
+    <p style="margin:10px 0 0;font-size:17px">Debe haber: <b>${fmt(C.total)}</b></p>
     <div class="acciones"><button class="btn" onclick="cerrarModal()">Cerrar</button></div>`);
 }
 // ===== v117-v118: panel ¿dónde está el efectivo? con ancla de conteo físico =====
 async function pintarEfectivo(cajon, ciego){ // v162: ciego → no muestra cuánto debería haber en el cajón
   const el = $('efectivo-panel'); if(!el) return;
-  const [ct, mv, dp, cc] = await Promise.all([
-    sb.from('cortes_caja').select('fecha,deposito,creado'),
-    sb.from('caja_movs').select('tipo,monto,fecha,origen,creado'),
+  const [dp, cc] = await Promise.all([
     sb.from('depositos_cuenta').select('monto,fecha,creado'),
     sb.from('caja_chica_conteos').select('*').order('id',{ascending:false}).limit(1)
   ]);
   const conteo = (cc.data||[])[0] || null;
-  const desde = x => desdeConteo(x, conteo); // v161: mismo día cuenta si se registró después del conteo
-  const S = (a,f)=>((a||[]).filter(x=>desde(x)&&f(x)).reduce((s,x)=>s+ +x.monto,0));
-  const deCortes = (ct.data||[]).filter(desde).reduce((s,x)=>s+ +(x.deposito||0),0);
   const alBanco = ((dp.data||[])).reduce((s,x)=>s+ +x.monto,0);
-  const bancoDesde = S(dp.data,()=>true);
-  const base = conteo ? +conteo.monto : 0;
-  // v140: lo pagado con dinero de la caja fuerte (origen='chica') sale de la caja chica, no del cajón
-  const chica = calcChica(conteo, ct.data, mv.data, dp.data); /* v280: una sola fórmula para Corte y Finanzas */
+  let chica; try{ chica = (await cuentaFuerte()).total; }catch(e){ el.innerHTML = '<p style="color:#b91c1c"><b>No se pudo calcular la caja fuerte:</b> '+esc(errMsg(e))+'</p>'; return; } /* v282: la cuenta la hace la base */
   window._chicaActual = chica;
   const mes = hoyMX().slice(0,7);
   const bancoMes = ((dp.data||[]).filter(d=>String(d.fecha).startsWith(mes))).reduce((s,x)=>s+ +x.monto,0);
@@ -7183,7 +7154,7 @@ async function vCaja(){
   const [cfgR, vtR, mvR, ctR, hisR] = await Promise.all([
     sb.from('caja_config').select('fondo_fijo').eq('id',1).maybeSingle(),
     sb.from('ventas').select('folio,total,metodo_pago,fecha,efectivo,notas').gte('fecha', f+'T00:00:00-06:00').lt('fecha', f+'T23:59:59.999-06:00').eq('cancelada', false),
-    sb.from('caja_movs').select('*').eq('fecha', f).order('creado'),
+    sb.from('caja_movs_efecto').select('*').eq('fecha', f).order('creado'), /* v282 */
     sb.from('cortes_caja').select('*').eq('fecha', f).maybeSingle(),
     sb.from('cortes_caja').select('fecha,contado,esperado,diferencia,deposito,deja_fondo,nombre').order('fecha',{ascending:false}).limit(15)
   ]);
@@ -7194,8 +7165,8 @@ async function vCaja(){
   const otros = {}; vts.filter(v=>v.metodo_pago!=='efectivo').forEach(v=>{ const k = v.metodo_pago==='mixto' ? 'mixto (no efectivo)' : v.metodo_pago; const m = v.metodo_pago==='mixto' ? (+v.total - +(v.efectivo||0)) : +v.total; if(m>0) otros[k]=(otros[k]||0)+m; });
   const totOtros = Object.values(otros).reduce((s,x)=>s+x,0);
   const deChica = movs.filter(m=>m.tipo!=='entrada'&&m.origen==='chica').reduce((s,m)=>s+ +m.monto,0); // v140: pagado de la caja fuerte, no toca el cajón
-  const retiros = movs.filter(m=>m.tipo!=='entrada'&&m.origen!=='chica').reduce((s,m)=>s+ +m.monto,0);
-  const entradas = movs.filter(m=>m.tipo==='entrada'&&m.origen!=='chica').reduce((s,m)=>s+ +m.monto,0); /* v280: una entrada a la caja fuerte no entra al cajón */
+  const retiros = movs.reduce((s,m)=>s+saleCajon(m),0);   /* v282: lo que cada movimiento le hace al cajón lo dice la base */
+  const entradas = movs.reduce((s,m)=>s+entraCajon(m),0);
   const fondoUsar = corte ? +corte.fondo : (prev ? +prev.deja_fondo : fondoFijo);
   const esperado = Math.round((fondoUsar + efectivo + entradas - retiros)*100)/100;
   const ciego = !esFinanzas() && !corte; // v162: vendedor sin corte del día → no ve cuánto efectivo "debería" haber
@@ -7569,8 +7540,7 @@ async function confirmarPagoFacturaPedido(cuentaId){
   if(r.error){ toast(errMsg(r.error), true); btn.disabled = false; return; }
   if(origen !== 'transferencia'){ // que el corte cuadre: el efectivo salió de la caja
     const fila = {tipo:'gasto', monto, concepto:'Pago a '+((c&&c.proveedores&&c.proveedores.nombre)||'proveedor')+' · '+((c&&c.concepto)||'')+(ref?' · '+ref:''), nombre:perfil.nombre||perfil.correo, usuario_id:perfil.id, fecha:hoyMX(), origen};
-    let {error:eM} = await sb.from('caja_movs').insert(fila);
-    if(eM && /origen/i.test(eM.message||'')){ delete fila.origen; ({error:eM} = await sb.from('caja_movs').insert(fila)); }
+    let {error:eM} = await sb.from('caja_movs').insert(fila); /* v282 */
     if(eM) toast('El pago quedó registrado pero no el movimiento de caja: '+errMsg(eM), true);
   }
   logEv('pago_factura_pedido', ((c&&c.concepto)||cuentaId)+' '+fmt(monto)+' '+origen);
@@ -7695,7 +7665,7 @@ async function editarMovCaja(id){
       <div class="field"><label>Monto</label><input id="em-monto" type="number" step="0.01" value="${+m.monto}"></div>
       <div class="field"><label>Fecha</label><input id="em-fecha" type="date" value="${m.fecha}"></div>
     </div>
-    <div class="field"><label>¿De dónde salió?</label><select id="em-origen"><option value="cajon" ${m.origen!=='chica'&&m.origen!=='akpago'&&m.origen!=='apartado'?'selected':''}>🗄️ Del cajón (cuenta en el corte)</option><option value="chica" ${m.origen==='chica'?'selected':''}>🏠 De la caja fuerte (no toca el corte)</option><option value="akpago" ${m.origen==='akpago'?'selected':''}>📱 AK Pago (cobro de cliente o fondeo del monedero)</option><option value="apartado" ${m.origen==='apartado'?'selected':''}>📦 Pago de apartado (anticipo o saldo)</option></select></div>
+    <div class="field"><label>¿De dónde salió / a dónde entró?</label><select id="em-origen"><option value="cajon" ${m.origen==='cajon'?'selected':''}>🗄️ Cajón (salida: del cajón · entrada: cambio que vino de la caja fuerte)</option><option value="chica" ${m.origen==='chica'?'selected':''}>🏠 Caja fuerte (no toca el corte)</option><option value="akpago" ${m.origen==='akpago'?'selected':''}>📱 AK Pago (cobro de cliente o fondeo del monedero)</option><option value="apartado" ${m.origen==='apartado'?'selected':''}>📦 Pago de apartado (anticipo o saldo)</option><option value="cobro" ${m.origen==='cobro'?'selected':''}>📄 Cobro de venta a crédito (entra al cajón)</option><option value="externo" ${m.origen==='externo'?'selected':''}>👤 De fuera al cajón (solo entradas)</option></select></div>
     <div class="field"><label>Concepto</label><input id="em-con" value="${esc(m.concepto||'')}"></div>
     <div class="field"><label>¿Por qué se corrige? *</label><input id="em-motivo" placeholder="Ej. se capturó doble / el monto real era otro"></div>
     <div class="acciones"><button class="btn sec" onclick="cerrarModal();vCaja()">Cancelar</button><button class="btn" onclick="guardarEditMovCaja(${m.id})">Guardar</button></div>`);
@@ -7731,7 +7701,7 @@ function movCaja(){
     ${esAdmin()?'':`<div id="mc-autbox" style="display:none;margin:6px 0;padding:9px;border:2px solid #d97706;border-radius:8px;background:#fffbeb">
       <label style="margin-top:0">¿Qué es? (sin autorización solo se permiten estos)</label>
       <select id="mc-aut"><option value="">— elige —</option><option value="basura">🗑️ Basura (máximo $10)</option><option value="aseo">🧹 Sueldo de aseo (máximo $400, una vez por semana)</option><option value="nomina">👥 Nómina o bono de Carlos / Marcos (autorizado por Andrés)</option></select>
-      <p class="small" style="margin:6px 0 0">Si es un <b>depósito al banco o pasar dinero a la caja fuerte</b>, elige abajo “🏦 Depósito / movimiento de dinero” y no necesitas esto.</p>
+      <p class="small" style="margin:6px 0 0">Los <b>depósitos al banco</b> no van aquí: se registran abajo en “🏦 Depósitos a la cuenta” con su ticket. Para pasar dinero del cajón a la caja fuerte elige “🏦 Depósito / movimiento de dinero”.</p>
       <p class="small" style="margin:6px 0 0">¿Otra cosa (agua, focos, material, comida…)? <b>Primero pídela en “🛠️ Necesito algo”</b>. Cuando Andrés la apruebe, se registra desde ahí con su ticket. El consumo del personal no sale de la caja.</p></div>`}
     <label>¿De dónde salió el dinero?</label><select id="mc-origen" style="border:2px solid #d97706"><option value="">— elige: ¿cajón o caja fuerte? —</option><option value="cajon">🗄️ Del cajón (ventas del día) — cuenta en el corte</option><option value="chica">🏠 De la caja fuerte / caja chica — no toca el corte</option></select>
     <label>Monto</label><input type="number" id="mc-monto" step="0.01" min="0.01" placeholder="0.00">
@@ -7745,7 +7715,11 @@ function movCaja(){
     <div class="acciones"><button class="btn" onclick="guardarMovCaja()">Guardar</button><button class="btn sec" onclick="cerrarModal()">Cancelar</button></div>`);
   setTimeout(()=>$('mc-monto').focus(), 100);
 }
-function mcAutVer(){ const b = $('mc-autbox'); if(b) b.style.display = $('mc-tipo').value!=='entrada' ? '' : 'none'; } // v200 · v265: también en retiros (la tienda registraba gastos como retiro)
+function mcAutVer(){ const b = $('mc-autbox'); const ent = $('mc-tipo').value==='entrada'; if(b) b.style.display = ent ? 'none' : '';
+  const o = $('mc-origen'); if(o && o.tagName==='SELECT'){ /* v282: en una entrada se pregunta de dónde VIENE el dinero */
+    o.innerHTML = ent ? '<option value="">— elige: ¿de dónde viene ese dinero? —</option><option value="cajon">🏠→🗄️ Cambio/feria: pasó de la caja fuerte al cajón</option><option value="externo">👤→🗄️ De fuera al cajón (lo trajo Andrés, un cliente…)</option><option value="chica">👤→🏠 De fuera directo a la caja fuerte</option>'
+      : '<option value="">— elige: ¿cajón o caja fuerte? —</option><option value="cajon">🗄️ Del cajón (ventas del día) — cuenta en el corte</option><option value="chica">🏠 De la caja fuerte / caja chica — no toca el corte</option>';
+    const lb = o.previousElementSibling; if(lb && lb.tagName==='LABEL') lb.textContent = ent ? '¿De dónde viene el dinero?' : '¿De dónde salió el dinero?'; } } // v200 · v265: también en retiros (la tienda registraba gastos como retiro)
 // v274: aseo y basura se registran directo en caja (sin solicitud); si se pasan de lo permitido se bloquea y se crea una solicitud
 // pendiente '⚠️ BLOQUEADO' para que los socios la vean en Finanzas › Compras pedidas (y el agente de los lunes la reporta)
 async function candadoAviso(que, monto, regla){
@@ -7783,7 +7757,8 @@ async function guardarMovCaja(){
     if($('mc-paraque') && !$('mc-paraque').value) $('mc-paraque').value = '🏪 Para la tienda (operación/mantenimiento)';
   }
   if(!esAdmin() && $('mc-paraque') && /Consumo del personal/.test($('mc-paraque').value)){ toast('El consumo del personal no sale de la caja', true); return; }
-  if($('mc-tipo').value!=='entrada' && $('mc-origen') && !$('mc-origen').value){ toast('Dinos DE DÓNDE salió el dinero: del cajón o de la caja fuerte', true); $('mc-origen').focus(); return; } // v194
+  if($('mc-origen') && !$('mc-origen').value){ toast($('mc-tipo').value==='entrada' ? 'Dinos DE DÓNDE viene ese dinero' : 'Dinos DE DÓNDE salió el dinero: del cajón o de la caja fuerte', true); $('mc-origen').focus(); return; } // v194 · v282: también en entradas
+  if($('mc-tipo').value==='retiro' && $('mc-origen').value==='chica' && /dep[oó]sito|banco|bbva/i.test(($('mc-con').value||'')+' '+(($('mc-paraque')||{}).value||''))){ toast('Los depósitos al banco NO se registran aquí: van en “🏦 Depósitos a la cuenta” con su ticket. Si se anota en los dos lados se resta doble.', true); return; } // v282
   if($('mc-tipo').value!=='entrada' && $('mc-paraque') && !$('mc-paraque').value){ toast('Dinos PARA QUÉ se usó (elige una opción)', true); return; }
   let path = null;
   const f = $('mc-file') && $('mc-file').files && $('mc-file').files[0];
@@ -7795,11 +7770,9 @@ async function guardarMovCaja(){
   }
   const pq9 = ($('mc-paraque') && $('mc-paraque').value) ? (' — '+$('mc-paraque').value) : '';
   const fila = {tipo:$('mc-tipo').value, monto, concepto:($('mc-con').value.trim()+pq9).trim(), nombre:perfil.nombre||perfil.correo, usuario_id:perfil.id, fecha: window._cajaFecha||hoyMX(),
-    origen: ($('mc-tipo').value!=='entrada' && $('mc-origen') && $('mc-origen').value==='chica') ? 'chica' : 'cajon'}; // v140
+    origen: ($('mc-origen') && $('mc-origen').value) || 'cajon'}; // v140 · v282: el origen es el que se eligió, también en entradas
   if(path) fila.comprobante_path = path;
-  let {error} = await sb.from('caja_movs').insert(fila);
-  if(error && /origen/i.test(error.message||'')){ delete fila.origen; ({error} = await sb.from('caja_movs').insert(fila)); }
-  if(error && /comprobante/i.test(error.message||'')){ delete fila.comprobante_path; ({error} = await sb.from('caja_movs').insert(fila)); }
+  let {error} = await sb.from('caja_movs').insert(fila); /* v282: sin reintentos que cambien el origen */
   if(error){ toast(errMsg(error), true); return; }
   logEv('caja_mov', $('mc-tipo').value+' '+monto);
   cerrarModal(); toast('Movimiento registrado ✓'); vCaja();
@@ -8181,7 +8154,7 @@ async function guardarPagoFijo(id){
   const g = await sb.from('gastos').insert(fila);
   if(g.error){ toast((metodo==='aportación directa'?'Aportación ✓ pero el gasto NO se registró: ':'No se pudo registrar el gasto: ')+errMsg(g.error), true); return; }
   if(metodo==='efectivo'){ // igual que en + Gasto: también sale del corte de caja del día
-    try{ await sb.from('caja_movs').insert({tipo:'gasto', monto, concepto:concepto+' (desde Finanzas)', fecha:fechaP, usuario_id:sesion.user.id, nombre}); }catch(e){}
+    await movCajaAuto({tipo:'gasto', origen:origenEfectivo(), monto, concepto:concepto+' (desde Finanzas)', fecha:fechaP, usuario_id:sesion.user.id, nombre}); /* v282 */
   }
   cerrarModal(); toast('Pago registrado ✓ '+f.concepto+' '+mesN);
   logEv('finanzas','gasto fijo pagado: '+f.concepto+' '+mesN+' '+fmt(monto)+' ('+metodo+')');
@@ -8304,7 +8277,7 @@ async function nomGuardarPago(per){
   }
   const g = await sb.from('gastos').insert({concepto, categoria:'Nómina', monto:tot, metodo, tipo:'gasto', fecha:fechaP, usuario_id: sesion.user.id}).select('id').single();
   if(g.error){ toast('No se pudo registrar el gasto: '+errMsg(g.error), true); btn.disabled=false; btn.textContent='Registrar pago'; return; }
-  if(metodo==='efectivo'){ try{ await sb.from('caja_movs').insert({tipo:'gasto', monto:tot, concepto:concepto+' (desde Finanzas)', fecha:fechaP, usuario_id:sesion.user.id, nombre}); }catch(e){} }
+  if(metodo==='efectivo'){ await movCajaAuto({tipo:'gasto', origen:origenEfectivo(), monto:tot, concepto:concepto+' (desde Finanzas)', fecha:fechaP, usuario_id:sesion.user.id, nombre}); } /* v282 */
   // comprobantes: si hay uno por empleado se reparten en orden; si hay uno solo, va para todos
   const files = [...($('np-comp').files||[])], paths = [];
   for(const f of files){ const path = 'nomina/'+per+'/'+Date.now()+'_'+f.name.replace(/[^\w.\-]/g,'_'); const up = await sb.storage.from('facturas').upload(path, f, {upsert:true}); if(!up.error) paths.push(path); }
@@ -8340,7 +8313,7 @@ async function nomGuardarOblig(tipo, ym){
   if(metodo==='aportación directa'){ const a = await sb.from('socios_aportaciones').insert({socio:'Andrés T.', monto, fecha:fechaP, via:'pago directo '+tipo+' (de su bolsa)', nota:concepto, nombre, usuario_id: sesion.user.id}); if(a.error){ toast(errMsg(a.error), true); btn.disabled=false; return; } concepto += ' (aportación directa)'; }
   const g = await sb.from('gastos').insert({concepto, categoria:'Impuestos y cuotas de nómina', monto, metodo, tipo:'gasto', fecha:fechaP, usuario_id: sesion.user.id}).select('id').single();
   if(g.error){ toast('No se pudo registrar el gasto: '+errMsg(g.error), true); btn.disabled=false; return; }
-  if(metodo==='efectivo'){ try{ await sb.from('caja_movs').insert({tipo:'gasto', monto, concepto:concepto+' (desde Finanzas)', fecha:fechaP, usuario_id:sesion.user.id, nombre}); }catch(e){} }
+  if(metodo==='efectivo'){ await movCajaAuto({tipo:'gasto', origen:origenEfectivo(), monto, concepto:concepto+' (desde Finanzas)', fecha:fechaP, usuario_id:sesion.user.id, nombre}); } /* v282 */
   let path = null; const f = $('no-comp').files[0];
   if(f){ path = 'nomina/oblig/'+tipo+'_'+ym+'_'+Date.now()+'_'+f.name.replace(/[^\w.\-]/g,'_'); const up = await sb.storage.from('facturas').upload(path, f, {upsert:true}); if(up.error) path = null; }
   const r = await sb.from('nomina_obligaciones').upsert({tipo, periodo:ym, vence:nomVence(ym), monto, fecha_pago:fechaP, metodo, referencia:ref, comprobante_path:path, gasto_id:g.data.id, usuario_id: sesion.user.id}, {onConflict:'tipo,periodo'});
@@ -8410,7 +8383,7 @@ async function guardarCobro(vid, saldo){
   const met = $('cc-met').value;
   const r = await sb.from('cobros_credito').insert({venta_id:vid, monto, metodo:met, usuario_id:sesion.user.id, nombre:(typeof perfil!=='undefined'&&perfil?perfil.nombre:'')});
   if(r.error){ toast(errMsg(r.error), true); return; }
-  if(met==='efectivo'){ try{ await sb.from('caja_movs').insert({tipo:'entrada', monto, concepto:'Cobro de venta a crédito', usuario_id:sesion.user.id, nombre:(typeof perfil!=='undefined'&&perfil?perfil.nombre:'')}); }catch(e){} }
+  if(met==='efectivo'){ await movCajaAuto({tipo:'entrada', origen:'cobro', monto, concepto:'Cobro de venta a crédito #'+vid, usuario_id:sesion.user.id, nombre:(typeof perfil!=='undefined'&&perfil?perfil.nombre:'')}); } /* v282: antes se restaba de la caja fuerte por error */
   logEv('finanzas','cobro de crédito: '+fmt(monto));
   toast('Cobro registrado ✓'); cerrarModal(); pintarCobranza();
 }
@@ -8428,16 +8401,13 @@ async function calcularDinero(hoy){
     D.fondo = +(cfg.data?.fondo_fijo || 0);
     D.efectivoCaja = D.corte ? +(D.corte.deja_fondo || 0) : D.fondo;
     // v124: caja chica (anclada al último conteo, igual que en Corte de caja)
-    const [ctc, mvc, dpc, ccc] = await Promise.all([
-      sb.from('cortes_caja').select('fecha,deposito,creado'),
-      sb.from('caja_movs').select('tipo,monto,fecha,origen,creado'),
+    const [mvc, dpc, ccc] = await Promise.all([
+      traerTodo(()=>sb.from('caja_movs_efecto').select('id,tipo,monto,fecha,origen,creado,ef_cajon').order('id')).then(d=>({data:d})),
       sb.from('depositos_cuenta').select('monto,fecha,creado'),
       sb.from('caja_chica_conteos').select('*').order('id',{ascending:false}).limit(1)
     ]);
     const conteoC = ((ccc.data)||[])[0] || null;
-    const desdeC = x => desdeConteo(x, conteoC); // v161
-    const SC = (a,f)=>((a||[]).filter(x=>desdeC(x)&&f(x)).reduce((s,x)=>s+ +x.monto,0));
-    D.cajaChica = calcChica(conteoC, ctc.data, mvc.data, dpc.data); /* v280 */
+    D.cajaChica = (await cuentaFuerte()).total; /* v282: la cuenta la hace la base */
     D.conteoChica = conteoC; /* v281 */
     if(!D.cap){ D.banco = 0; D.otros = 0; D.desde = null; return D; }
     D.banco = +D.cap.banco; D.otros = +D.cap.otros;
@@ -8502,8 +8472,8 @@ async function calcularDinero(hoy){
     try{ const vh = await sb.from('ventas').select('total,metodo_pago,efectivo,notas').gte('fecha', hoyS+'T00:00:00-06:00').eq('cancelada',false);
       ventasEfHoy = (vh.data||[]).filter(noCP).reduce((s,v)=>s + (v.metodo_pago==='efectivo' ? +v.total : (v.metodo_pago==='mixto' ? +(v.efectivo||0) : 0)),0); }catch(e){}
     const movsHoy = (mvc.data||[]).filter(m=>String(m.fecha)===hoyS);
-    const entHoy = movsHoy.filter(m=>m.tipo==='entrada').reduce((s,m)=>s+ +m.monto,0);
-    const retHoy = movsHoy.filter(m=>m.tipo!=='entrada' && m.origen!=='chica').reduce((s,m)=>s+ +m.monto,0);
+    const entHoy = movsHoy.reduce((s,m)=>s+entraCajon(m),0); /* v282 */
+    const retHoy = movsHoy.reduce((s,m)=>s+saleCajon(m),0);
     D.cajonHoy = corteHoy ? +(corteHoy.deja_fondo||0) : Math.round((D.efectivoCaja + ventasEfHoy + entHoy - retHoy)*100)/100;
     D.efectivoHoy = Math.round((D.cajonHoy + (D.cajaChica||0))*100)/100;
     D.calculado = Math.round((D.bancoHoy + D.efectivoHoy + (D.monedero||0))*100)/100;
@@ -9145,8 +9115,8 @@ async function guardarCompraHecha(id){
   // v271: si salió de la bóveda (caja fuerte) se registra como salida de caja chica, no del cajón del día
   const chBov = $('ch-metodo').value==='boveda';
   if(fila.metodo==='efectivo'){
-    try{ await sb.from('caja_movs').insert({tipo: chBov ? 'retiro' : 'gasto', origen: chBov ? 'chica' : 'cajon', monto, concepto:'Compra: '+s.concepto+(chBov ? ' (de bóveda)' : ''), fecha: chFecha,
-      usuario_id: sesion.user.id, nombre:(typeof perfil!=='undefined'&&perfil?perfil.nombre:'')}); }catch(e){}
+    await movCajaAuto({tipo: chBov ? 'retiro' : 'gasto', origen: chBov ? 'chica' : 'cajon', monto, concepto:'Compra: '+s.concepto+(chBov ? ' (de bóveda)' : ''), fecha: chFecha,
+      usuario_id: sesion.user.id, nombre:(typeof perfil!=='undefined'&&perfil?perfil.nombre:'')}); /* v282 */
   }
   await sb.from('gasto_solicitudes').update({estado:'comprada', monto_final:monto, comprobante_path:chPath, resuelto_en:new Date().toISOString()}).eq('id',id);
   toast('Compra registrada en gastos ✓');
@@ -9654,8 +9624,9 @@ async function guardarGasto(){
   // v106: gasto/retiro en efectivo también descuenta del corte de caja del día
   if((fila.metodo||'')==='efectivo'){
     const cm = (fila.tipo==='retiro') ? 'retiro' : 'gasto';
-    try{ await sb.from('caja_movs').insert({tipo:cm, monto:fila.monto, concepto:fila.concepto+' (desde Finanzas)', origen: origenCaja,
-      fecha: fila.fecha||undefined, usuario_id:sesion.user.id, nombre:(typeof perfil!=='undefined'&&perfil?perfil.nombre:'')}); }catch(e){}
+    const fm = {tipo:cm, monto:fila.monto, concepto:fila.concepto+' (desde Finanzas)', origen: origenCaja, usuario_id:sesion.user.id, nombre:(typeof perfil!=='undefined'&&perfil?perfil.nombre:'')};
+    if(fila.fecha) fm.fecha = fila.fecha;
+    await movCajaAuto(fm); /* v282 */
   }
   cerrarModal(); toast('Registrado ✓'); vFinanzas();
 }
