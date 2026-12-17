@@ -7079,6 +7079,41 @@ function calcChica(conteo, cortes, movs, deps){
   const banco = suma(deps, ()=>true);
   return Math.round(((conteo?+conteo.monto:0) + deCortes + retirosCajon + entradasChica - salidasChica - entradasCajon - banco)*100)/100;
 }
+/* v281: la MISMA cuenta de calcChica, renglón por renglón, para que cualquiera la revise */
+function cuentaChica(conteo, cortes, movs, deps){
+  const d = x => desdeConteo(x, conteo);
+  const L = [];
+  if(conteo) L.push({f:conteo.fecha, t:'Conteo físico (punto de partida)', m:+conteo.monto});
+  (cortes||[]).filter(x=>d(x)&&+(x.deposito||0)).forEach(x=>L.push({f:x.fecha, t:'Corte del día: pasa a la caja fuerte', m:+x.deposito}));
+  (movs||[]).filter(d).forEach(m=>{
+    if(m.tipo==='retiro'&&m.origen!=='chica'&&m.origen!=='akpago') L.push({f:m.fecha, t:'Retiro del cajón guardado: '+(m.concepto||''), m:+m.monto});
+    else if(m.tipo==='entrada'&&m.origen==='chica') L.push({f:m.fecha, t:'Entra a la caja fuerte: '+(m.concepto||''), m:+m.monto});
+    else if(m.tipo!=='entrada'&&m.origen==='chica') L.push({f:m.fecha, t:'Sale de la caja fuerte: '+(m.concepto||''), m:-m.monto});
+    else if(m.tipo==='entrada'&&m.origen!=='akpago'&&m.origen!=='apartado') L.push({f:m.fecha, t:'Sale de la caja fuerte al cajón: '+(m.concepto||''), m:-m.monto});
+  });
+  (deps||[]).filter(d).forEach(x=>L.push({f:x.fecha, t:'Depósito al banco: '+(x.referencia||''), m:-x.monto}));
+  L.sort((a,b)=>String(a.f).localeCompare(String(b.f)));
+  return L;
+}
+async function verCuentaChica(){
+  const [ct, mv, dp, cc] = await Promise.all([
+    sb.from('cortes_caja').select('fecha,deposito,creado'),
+    sb.from('caja_movs').select('tipo,monto,fecha,origen,creado,concepto'),
+    sb.from('depositos_cuenta').select('monto,fecha,creado,referencia'),
+    sb.from('caja_chica_conteos').select('*').order('id',{ascending:false}).limit(1)
+  ]);
+  const conteo = (cc.data||[])[0]||null;
+  const L = cuentaChica(conteo, ct.data, mv.data, dp.data);
+  const total = calcChica(conteo, ct.data, mv.data, dp.data);
+  let acc = 0;
+  abrirModal(`<h3>📋 ¿Por qué debe haber ${fmt(total)} en la caja fuerte?</h3>
+    <p class="small muted" style="margin:0 0 8px">Lo que entra suma, lo que sale resta. Si un renglón está mal o falta uno, ahí está la diferencia.</p>
+    <div style="max-height:60vh;overflow:auto"><table><thead><tr><th>Fecha</th><th>Concepto</th><th style="text-align:right">Monto</th><th style="text-align:right">Debe haber</th></tr></thead><tbody>
+    ${L.map(x=>{ acc=Math.round((acc+x.m)*100)/100; return `<tr><td class="small">${fecha(x.f)}</td><td class="small">${esc(x.t)}</td><td style="text-align:right;color:${x.m<0?'#b91c1c':'#15803d'}">${x.m<0?'−':'+'}${fmt(Math.abs(x.m))}</td><td style="text-align:right"><b>${fmt(acc)}</b></td></tr>`; }).join('')}
+    </tbody></table></div>
+    <p style="margin:10px 0 0;font-size:17px">Debe haber: <b>${fmt(total)}</b></p>
+    <div class="acciones"><button class="btn" onclick="cerrarModal()">Cerrar</button></div>`);
+}
 // ===== v117-v118: panel ¿dónde está el efectivo? con ancla de conteo físico =====
 async function pintarEfectivo(cajon, ciego){ // v162: ciego → no muestra cuánto debería haber en el cajón
   const el = $('efectivo-panel'); if(!el) return;
@@ -7102,17 +7137,27 @@ async function pintarEfectivo(cajon, ciego){ // v162: ciego → no muestra cuán
   const bancoMes = ((dp.data||[]).filter(d=>String(d.fecha).startsWith(mes))).reduce((s,x)=>s+ +x.monto,0);
   el.innerHTML = `<div class="kpis" style="margin-bottom:6px">
     <div class="kpi"><div class="l">🗄️ En el cajón (hoy)</div><div class="v">${ciego?'<span title="Se muestra después de hacer el corte">🔒</span>':fmt(cajon)}</div><div class="s">${ciego?'se revela al hacer el corte':'para vender y dar cambio'}</div></div>
-    <div class="kpi" style="outline:2px solid var(--naranja,#e8862d)"><div class="l">🏠 Caja chica guardada</div><div class="v" style="color:${chica<0?'#b91c1c':'inherit'}">${fmt(chica)}</div><div class="s">${conteo?'desde el conteo del '+fecha(conteo.fecha):'de los cortes, aún sin depositar'}</div></div>
+    <div class="kpi" style="outline:2px solid var(--naranja,#e8862d)"><div class="l">🏠 Caja fuerte: DEBE HABER</div><div class="v" style="color:${chica<0?'#b91c1c':'inherit'}">${fmt(chica)}</div><div class="s"><a href="#" onclick="verCuentaChica();return false">📋 ver la cuenta</a></div></div>
     <div class="kpi"><div class="l">🏦 Ya en el banco</div><div class="v">${fmt(alBanco)}</div><div class="s">${fmt(bancoMes)} este mes · con ticket</div></div>
   </div>
   <p class="small muted" style="margin:0 0 6px">Así viaja el dinero: <b>ventas → cajón</b> → en el corte se deja el fondo y el resto pasa a la <b>caja chica</b> → de ahí se lleva al <b>banco</b> con su ticket (sección 🏦 abajo). La caja chica debe traer <b>${fmt(chica)}</b>.</p>
   ${typeof puedeVender==='function'&&puedeVender()?`<button class="btn sm sec" onclick="conteoChica()">⚖️ Conté la caja chica</button>`:''}
-  ${conteo?` <span class="small muted">Último conteo: ${fecha(conteo.fecha)}${conteo.nombre?' por '+esc(conteo.nombre):''}${conteo.esperado!==null&&Math.abs(+conteo.monto-+conteo.esperado)>0.5?' · '+(+conteo.monto>+conteo.esperado?'sobraron ':'faltaron ')+fmt(Math.abs(+conteo.monto-+conteo.esperado)):''}</span>`:''}`;
+  ${conteo?lineaConteo(conteo):''}`;
+}
+/* v281: el último conteo SIEMPRE dice cuánto debía haber, cuánto se contó y la diferencia */
+function lineaConteo(c){
+  if(!c) return '';
+  const dif = c.esperado===null||c.esperado===undefined ? null : Math.round((+c.monto - +c.esperado)*100)/100;
+  const col = dif===null||Math.abs(dif)<0.5 ? '#15803d' : '#b91c1c';
+  return `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;border:2px solid ${col}">
+    <b>Último conteo ${fecha(c.fecha)}</b>${c.nombre?' <span class="small muted">('+esc(c.nombre)+')</span>':''}<br>
+    Debía haber <b>${dif===null?'—':fmt(+c.esperado)}</b> · contaron <b>${fmt(+c.monto)}</b> ·
+    <b style="color:${col}">${dif===null?'sin dato':Math.abs(dif)<0.5?'CUADRÓ ✓':(dif>0?'SOBRARON ':'FALTARON ')+fmt(Math.abs(dif))}</b></div>`;
 }
 function conteoChica(){
   abrirModal(`<h3>⚖️ Conteo de caja chica</h3>
-    <p class="small muted" style="margin:0 0 10px">Cuenta TODO el efectivo guardado (sin contar el cajón). Según el sistema debe haber <b>${fmt(window._chicaActual||0)}</b>. Hazlo de preferencia después del corte y de registrar depósitos del día.</p>
-    <div class="field"><label>¿Cuánto contaste?</label><input id="cc-monto" type="number" step="0.01" style="font-size:20px" placeholder="0.00"></div>
+    <p class="small muted" style="margin:0 0 10px">Cuenta TODO el efectivo guardado (sin contar el cajón). Según el sistema debe haber <b>${fmt(window._chicaActual||0)}</b> (<a href="#" onclick="verCuentaChica();return false">ver la cuenta</a>). Hazlo de preferencia después del corte y de registrar depósitos del día.</p>
+    <div class="field"><label>¿Cuánto contaste?</label><input id="cc-monto" type="number" step="0.01" style="font-size:20px" placeholder="0.00" oninput="(function(v){const e=$('cc-dif'); if(!e) return; if(v===''){e.innerHTML='';return;} const d=Math.round((+v-(window._chicaActual||0))*100)/100; e.innerHTML=Math.abs(d)<0.5?'<b style=&quot;color:#15803d&quot;>Cuadra exacto ✓</b>':'<b style=&quot;color:#b91c1c&quot;>'+(d>0?'Sobran ':'Faltan ')+fmt(Math.abs(d))+'</b> — revisa antes de guardar';})(this.value)"><div id="cc-dif" style="margin-top:6px;font-size:17px"></div></div>
     <div class="field"><label>Nota (opcional)</label><input id="cc-nota" placeholder="Ej. contado junto con Marco"></div>
     <div class="acciones"><button class="btn sec" onclick="cerrarModal()">Cancelar</button>
       <button class="btn" onclick="guardarConteoChica()">Guardar conteo</button></div>`);
@@ -8393,6 +8438,7 @@ async function calcularDinero(hoy){
     const desdeC = x => desdeConteo(x, conteoC); // v161
     const SC = (a,f)=>((a||[]).filter(x=>desdeC(x)&&f(x)).reduce((s,x)=>s+ +x.monto,0));
     D.cajaChica = calcChica(conteoC, ctc.data, mvc.data, dpc.data); /* v280 */
+    D.conteoChica = conteoC; /* v281 */
     if(!D.cap){ D.banco = 0; D.otros = 0; D.desde = null; return D; }
     D.banco = +D.cap.banco; D.otros = +D.cap.otros;
     D.desde = D.cap.fecha;
@@ -8537,7 +8583,7 @@ function panelDinero(D){
       <div class="kpi"><div class="l">🏦 En el banco</div><div class="v">${fmt(D.bancoHoy)}</div>
         <div class="s">capturado el ${fecha(D.desde)} + movimientos</div></div>
       <div class="kpi"><div class="l">💵 Efectivo en cajas</div><div class="v">${fmt(D.efectivoHoy)}</div>
-        <div class="s">cajón hoy ${fmt(D.cajonHoy!==undefined?D.cajonHoy:D.efectivoCaja)} · caja chica ${fmt(D.cajaChica||0)}</div></div>
+        <div class="s">cajón hoy ${fmt(D.cajonHoy!==undefined?D.cajonHoy:D.efectivoCaja)} · caja fuerte debe haber ${fmt(D.cajaChica||0)} · <a href="#" onclick="verCuentaChica();return false">ver la cuenta</a></div>${D.conteoChica?lineaConteo(D.conteoChica):''}</div>
       <div class="kpi"><div class="l">Desde la captura</div>
         <div class="v" style="font-size:19px"><span style="color:#15803d">+${fmt(D.entroVentas + (D.entroAportes||0))}</span> · <span style="color:#b91c1c">−${fmt(D.salioPagos + D.salioGastos)}</span></div>
         <div class="s">entró: ventas${D.entroAportes?' y aportaciones':''} · salió: pagos y gastos</div></div>
