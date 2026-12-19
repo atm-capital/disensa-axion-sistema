@@ -3041,7 +3041,7 @@ function imprimirTicket(v){
   </style></head><body>
   <img src="https://axiontools.mx/logo-axion.png" onerror="this.style.display='none'">
   <div class="c b" style="font-size:17px">DISTRIBUIDORA AXION</div>
-  <div class="c chico" style="font-weight:600">Materiales y Ferretería · Disensa<br>Av. Fidel Velázquez Sánchez 788<br>Santa Elena Estadio, 44230<br>Guadalajara, Jalisco<br>Tel 33 1010 7423 · axiontools.mx</div>
+  <div class="c chico" style="font-weight:600">Materiales y Ferretería · Disensa<br>Av. Fidel Velázquez Sánchez 788<br>Santa Elena Estadio, 44230<br>Guadalajara, Jalisco<br>Tel 33 1569 8840 · axiontools.mx</div>
   <hr>
   <div>TICKET: <b>#${v.folio}</b><br>FECHA: ${v.fecha}<br>CLIENTE: ${esc(v.cliente)}<br>CAJERO: ${esc(v.vendedor)}<br>PAGO: ${esc(v.metodo)}</div>
   <hr>
@@ -3790,7 +3790,7 @@ async function propuestaCot(id){
   const nT = {exacto:0, equivalente:0, parecido:0}; lin.forEach(l=>{ nT[l.sd.tipo]++; });
   const tag = t => t==='exacto' ? '<span class="tg tg1">Exacto</span>' : (t==='equivalente' ? '<span class="tg tg2">Equivalente</span>' : '<span class="tg tg3">Alternativa</span>');
   const qr = u => u ? `<img class="qr" src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&margin=0&data=${encodeURIComponent(u)}" alt="QR">` : '';
-  const cab = `<div class="top"><div><img src="https://axiontools.mx/logo-axion.png" alt="Axion Tools" style="height:40px"><div class="mut">Distribuidora Axion · Disensa Sta. Elena Estadio · Guadalajara · Tel 33 1010 7423</div></div><div style="text-align:right"><b>PROPUESTA C-${q.folio}</b><div class="mut">${esc(cliente)} · ${fecha(q.fecha)}</div></div></div>`;
+  const cab = `<div class="top"><div><img src="https://axiontools.mx/logo-axion.png" alt="Axion Tools" style="height:40px"><div class="mut">Distribuidora Axion · Disensa Sta. Elena Estadio · Guadalajara · Tel 33 1569 8840</div></div><div style="text-align:right"><b>PROPUESTA C-${q.folio}</b><div class="mut">${esc(cliente)} · ${fecha(q.fecha)}</div></div></div>`;
   const fichas = lin.map((l,k)=>`<div class="ficha">
       <div class="fimg">${l.foto?`<img src="${l.foto}" onerror="this.style.display='none'">`:''}</div>
       <div class="fcuerpo">
@@ -3820,7 +3820,7 @@ async function propuestaCot(id){
   @media print{.noprint{display:none}}</style></head><body>
   <p class="noprint" style="background:#fff7ed;padding:10px;border-radius:8px">Para guardar: <button onclick="window.print()" style="padding:8px 14px;background:#E8790F;color:#fff;border:none;border-radius:6px;cursor:pointer">🖨 Imprimir / Guardar como PDF</button> <span class="mut">(en "Destino" elige "Guardar como PDF")</span></p>
   <div class="pag">
-    <div class="top" style="border:none"><img src="https://axiontools.mx/logo-axion.png" alt="Axion Tools" style="height:64px"><div class="mut" style="text-align:right">Distribuidora Axion · Ferretería y materiales · Disensa<br>Av. Fidel Velázquez Sánchez 788, Santa Elena Estadio, Guadalajara, Jal.<br>Tel 33 1010 7423</div></div>
+    <div class="top" style="border:none"><img src="https://axiontools.mx/logo-axion.png" alt="Axion Tools" style="height:64px"><div class="mut" style="text-align:right">Distribuidora Axion · Ferretería y materiales · Disensa<br>Av. Fidel Velázquez Sánchez 788, Santa Elena Estadio, Guadalajara, Jal.<br>Tel 33 1569 8840</div></div>
     <h1>Propuesta comercial</h1>
     <div style="font-size:18px">para <b>${esc(cliente)}</b></div>
     <div class="mut" style="font-size:12px;margin-top:6px">Folio C-${q.folio} · ${fecha(q.fecha)} · Válida hasta ${fecha(vence)}</div>
@@ -3892,7 +3892,7 @@ async function imprimirCot(id){
   thead{display:table-header-group}tfoot{display:table-row-group}tr{page-break-inside:avoid}
   @media print{.noprint{display:none}}</style></head><body>
   <div class="top"><div><h1 style="line-height:1"><img src="https://axiontools.mx/logo-axion.png" alt="Axion Tools" style="height:46px"></h1><div class="mut">Distribuidora Axion · Ferretería y materiales · Disensa<br>
-  Av. Fidel Velázquez Sánchez 788, Santa Elena Estadio, Guadalajara, Jal. · Tel 33 1010 7423</div></div>
+  Av. Fidel Velázquez Sánchez 788, Santa Elena Estadio, Guadalajara, Jal. · Tel 33 1569 8840</div></div>
   <div style="text-align:right"><div style="font-size:19px;font-weight:bold">COTIZACIÓN C-${q.folio}</div>
   <div class="mut">Fecha: ${fecha(q.fecha)}<br>Válida hasta: <b>${fecha(vence)}</b></div></div></div>
   <p style="margin-top:14px"><b>Cliente:</b> ${esc(cliente)}${q.clientes?.telefono?' · '+esc(q.clientes.telefono):''}</p>
@@ -6828,7 +6828,7 @@ async function imprimirApartado(id){
     @media print{.noprint{display:none}}</style></head><body>
     <img src="https://axiontools.mx/logo-axion.png" onerror="this.style.display='none'">
     <div class="c b" style="font-size:17px">DISTRIBUIDORA AXION</div>
-    <div class="c chico" style="font-weight:600">Av. Fidel Velázquez Sánchez 788<br>Santa Elena Estadio, 44230 · Tel 33 1010 7423</div>
+    <div class="c chico" style="font-weight:600">Av. Fidel Velázquez Sánchez 788<br>Santa Elena Estadio, 44230 · Tel 33 1569 8840</div>
     <hr><div class="c b" style="font-size:17px">COMPROBANTE DE APARTADO</div>
     <div>FOLIO: <b>#${a.folio}</b><br>FECHA: ${fecha(a.fecha)}<br>CLIENTE: ${esc(a.cliente_nombre)}${a.telefono?'<br>TEL: '+esc(a.telefono):''}<br>ATENDIÓ: ${esc(a.vendedor||'')}</div>
     <hr><div class="b">PRODUCTOS APARTADOS</div>
@@ -11601,7 +11601,7 @@ function dormTextoWA(){
   const sd = s.every(f=>f.promo>=f.precio);
   const msg = (sd ? `🛠️ *LO TENEMOS EN AXION TOOLS* 🛠️\nMateriales y Ferretería · Disensa\n\n` : `🔥 *PROMOCIONES AXION TOOLS* 🔥\nMateriales y Ferretería · Disensa\n\n`)
     + s.map(f=>f.promo>=f.precio ? `▪️ ${f.desc}\n   👉 *$${f.precio.toFixed(2)}*${f.granel?' / '+f.u:''}` : `▪️ ${f.desc}\n   ~$${f.precio.toFixed(2)}~ 👉 *$${f.promo.toFixed(2)}*${f.granel?' / '+f.u:''}`).join('\n\n')
-    + (sd ? `\n\n✅ Precios con IVA · hasta agotar existencias.` : `\n\n✅ Válido hasta el ${dormVigencia()} o hasta agotar existencias.`) + `\n📍 Av. Fidel Velázquez Sánchez 788, Santa Elena Estadio, Gdl\n📞 33 1010 7423 · axiontools.mx`;
+    + (sd ? `\n\n✅ Precios con IVA · hasta agotar existencias.` : `\n\n✅ Válido hasta el ${dormVigencia()} o hasta agotar existencias.`) + `\n📍 Av. Fidel Velázquez Sánchez 788, Santa Elena Estadio, Gdl\n📞 33 1569 8840 · axiontools.mx`;
   abrirModal(`<h3>💬 Texto para WhatsApp</h3><textarea id="dm-wa" style="width:100%;height:320px;font-family:inherit;padding:8px">${esc(msg)}</textarea>
     <div class="toolbar" style="margin-top:8px"><button class="btn" onclick="navigator.clipboard.writeText($('dm-wa').value).then(()=>toast('Copiado ✓'))">📋 Copiar</button>
     <button class="btn sec" onclick="window.open('https://wa.me/?text='+encodeURIComponent($('dm-wa').value),'_blank')">Abrir WhatsApp</button><button class="btn sec" onclick="cerrarModal()">Cerrar</button></div>`, true);
@@ -11637,7 +11637,7 @@ function dormPagina(prods, pag, npag){
     x.textAlign = 'left'; });
   x.fillStyle = TIN; x.fillRect(0, H-150, W, 150);
   x.fillStyle = '#fff'; x.font = `700 30px ${F}`; x.textAlign = 'center'; x.fillText('Av. Fidel Velázquez Sánchez 788 · Santa Elena Estadio · Gdl', W/2, H-95);
-  x.font = `600 28px ${F}`; x.fillStyle = NAR; x.fillText('📞 33 1010 7423   ·   axiontools.mx', W/2, H-52);
+  x.font = `600 28px ${F}`; x.fillStyle = NAR; x.fillText('📞 33 1569 8840   ·   axiontools.mx', W/2, H-52);
   x.font = `500 20px ${F}`; x.fillStyle = '#9ca3af'; x.fillText(`${sd?'Hasta agotar existencias':'Válido hasta el '+dormVigencia()+' o hasta agotar existencias'} · Precios con IVA${npag>1?'   ·   '+pag+'/'+npag:''}`, W/2, H-18);
   return c.toDataURL('image/png');
 }
